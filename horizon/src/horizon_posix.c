@@ -1,0 +1,534 @@
+/* Build without -include horizon.h: read/close/poll here are the real ones.
+ * fds >= HZ_FD_BASE are hzposix's, directory fds (horizon_fs.c) sit above those, the rest are newlib / libounce. */
+#include <errno.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <hzposix.h>
+
+#define IS_SHIM(fd) ((fd) >= HZ_FD_BASE && (fd) < HZ_FD_BASE + HZ_FD_MAX)
+
+void horizon_socks_close( int fd );
+ssize_t horizon_socks_sendmsg( int fd, const struct msghdr *msg, int flags );
+ssize_t horizon_socks_recvmsg( int fd, struct msghdr *msg, int flags );
+int horizon_socks_handshaking( void );
+int horizon_socks_poll( struct pollfd *fds, nfds_t nfds, int timeout, int (*inner)( struct pollfd *, nfds_t, int ) );
+
+int horizon_is_dirfd( int fd );
+int horizon_dirfd_close( int fd );
+int horizon_dirfd_fstat( int fd, struct stat *st );
+int horizon_dirfd_dup( int fd );
+#define IS_DIR(fd) horizon_is_dirfd( fd )
+
+ssize_t horizon_read( int fd, void *buf, size_t count )
+{
+    if (IS_DIR(fd)) { errno = EISDIR; return -1; }
+    return IS_SHIM(fd) ? hz_read( fd, buf, count ) : read( fd, buf, count );
+}
+
+ssize_t horizon_write( int fd, const void *buf, size_t count )
+{
+    return IS_SHIM(fd) ? hz_write( fd, buf, count ) : write( fd, buf, count );
+}
+
+extern int horizon_is_log_fd( int fd );
+extern ssize_t horizon_remote_pread( int fd, void *buf, size_t len, off_t off );
+extern void horizon_remote_wait(void);
+
+/* newlib has no pread/pwrite. TODO: per-fd lock, or fsFileRead with an offset. */
+#include <errno.h>
+#include <sys/stat.h>
+#include <stdio.h>
+static pthread_mutex_t pio_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static ssize_t positioned_io( int fd, void *buf, size_t count, off_t offset, int is_write )
+{
+    off_t old;
+    ssize_t ret = -1;
+
+    if (IS_SHIM(fd)) return is_write ? hz_pwrite( fd, buf, count, offset ) : hz_pread( fd, buf, count, offset );
+    if (IS_DIR(fd)) { errno = EISDIR; return -1; }
+    /* the log's offset is shared with other writers, so always append */
+    if (is_write && horizon_is_log_fd( fd )) return write( fd, buf, count );
+    pthread_mutex_lock( &pio_lock );
+    if ((old = lseek( fd, 0, SEEK_CUR )) != -1 && lseek( fd, offset, SEEK_SET ) != -1)
+    {
+        ret = is_write ? write( fd, buf, count ) : read( fd, buf, count );
+        if (ret < 0 && !is_write && errno == EIO)
+        {
+            /* libnx: ler depois do fim do arquivo da EIO; em POSIX devolve 0 */
+            struct stat st;
+            if (!fstat( fd, &st ) && offset >= st.st_size)
+            {
+                static int lines;
+                if (lines++ < 300)
+                {
+                    fprintf( stderr, "[FIM] pread alem do fim fd=%d pos=%lld tam=%lld pedido=%lu\n", fd,
+                             (long long)offset, (long long)st.st_size, (unsigned long)count );
+                    fflush( stderr );
+                }
+            }
+            errno = EIO;
+        }
+        lseek( fd, old, SEEK_SET );
+    }
+    pthread_mutex_unlock( &pio_lock );
+    return ret;
+}
+
+ssize_t horizon_pread( int fd, void *buf, size_t count, off_t offset )
+{
+    ssize_t ret = IS_SHIM(fd) || IS_DIR(fd) ? -2 : horizon_remote_pread( fd, buf, count, offset );
+    return ret == -2 ? positioned_io( fd, buf, count, offset, 0 ) : ret;
+}
+
+ssize_t horizon_pwrite( int fd, const void *buf, size_t count, off_t offset )
+{
+    return positioned_io( fd, (void *)buf, count, offset, 1 );
+}
+
+int horizon_ftruncate( int fd, off_t length )
+{
+    return IS_SHIM(fd) ? hz_ftruncate( fd, length ) : ftruncate( fd, length );
+}
+
+/* numbers and argument sizes must match ntsync_tmp.h */
+#include <sys/ioctl.h>
+#include <time.h>
+#define NT_CREATE_SEM   _IOW ('N', 0x80, struct hz_ntsync_sem_args)
+#define NT_WAIT_ANY     _IOWR('N', 0x82, struct hz_ntsync_wait_args)
+#define NT_WAIT_ALL     _IOWR('N', 0x83, struct hz_ntsync_wait_args)
+#define NT_CREATE_MUTEX _IOW ('N', 0x84, struct hz_ntsync_mutex_args)
+#define NT_CREATE_EVENT _IOW ('N', 0x87, struct hz_ntsync_event_args)
+#define NT_SEM_RELEASE  _IOWR('N', 0x81, uint32_t)
+#define NT_MUTEX_UNLOCK _IOWR('N', 0x85, struct hz_ntsync_mutex_args)
+#define NT_MUTEX_KILL   _IOW ('N', 0x86, uint32_t)
+#define NT_EVENT_SET    _IOR ('N', 0x88, uint32_t)
+#define NT_EVENT_RESET  _IOR ('N', 0x89, uint32_t)
+#define NT_EVENT_PULSE  _IOR ('N', 0x8a, uint32_t)
+#define NT_SEM_READ     _IOR ('N', 0x8b, struct hz_ntsync_sem_args)
+#define NT_MUTEX_READ   _IOR ('N', 0x8c, struct hz_ntsync_mutex_args)
+#define NT_EVENT_READ   _IOR ('N', 0x8d, struct hz_ntsync_event_args)
+_Static_assert( sizeof(struct hz_ntsync_wait_args) == 40, "struct ntsync_wait_args layout" );
+
+/* int on purpose: libounce's _IOC casts to int, so these are negative */
+static int ntsync_op( int request )
+{
+    switch (request)
+    {
+    case NT_CREATE_SEM:   return HZ_NTSYNC_CREATE_SEM;
+    case NT_WAIT_ANY:     return HZ_NTSYNC_WAIT_ANY;
+    case NT_WAIT_ALL:     return HZ_NTSYNC_WAIT_ALL;
+    case NT_CREATE_MUTEX: return HZ_NTSYNC_CREATE_MUTEX;
+    case NT_CREATE_EVENT: return HZ_NTSYNC_CREATE_EVENT;
+    case NT_SEM_RELEASE:  return HZ_NTSYNC_SEM_RELEASE;
+    case NT_MUTEX_UNLOCK: return HZ_NTSYNC_MUTEX_UNLOCK;
+    case NT_MUTEX_KILL:   return HZ_NTSYNC_MUTEX_KILL;
+    case NT_EVENT_SET:    return HZ_NTSYNC_EVENT_SET;
+    case NT_EVENT_RESET:  return HZ_NTSYNC_EVENT_RESET;
+    case NT_EVENT_PULSE:  return HZ_NTSYNC_EVENT_PULSE;
+    case NT_SEM_READ:     return HZ_NTSYNC_SEM_READ;
+    case NT_MUTEX_READ:   return HZ_NTSYNC_MUTEX_READ;
+    case NT_EVENT_READ:   return HZ_NTSYNC_EVENT_READ;
+    }
+    return -1;
+}
+
+/* the clocks Wine computes ntsync deadlines with */
+static uint64_t ntsync_clock( clockid_t id )
+{
+    struct timespec ts;
+    clock_gettime( id, &ts );
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+static uint64_t ntsync_monotonic( void ) { return ntsync_clock( CLOCK_MONOTONIC ); }
+static uint64_t ntsync_realtime( void ) { return ntsync_clock( CLOCK_REALTIME ); }
+static void __attribute__((constructor)) init_ntsync_clocks( void )
+{
+    hz_ntsync_set_clocks( ntsync_monotonic, ntsync_realtime );
+}
+
+int horizon_ioctl( int fd, int request, ... )
+{
+    va_list ap;
+    void *arg;
+    int op;
+
+    va_start( ap, request );
+    arg = va_arg( ap, void * );
+    va_end( ap );
+    if (IS_SHIM(fd) && hz_is_ntsync_fd( fd ))
+    {
+        static int logged;
+        op = ntsync_op( request );
+        if (op == HZ_NTSYNC_WAIT_ANY || op == HZ_NTSYNC_WAIT_ALL) horizon_remote_wait();  /* the PC is away: paused */
+        if (op >= 0) return hz_ntsync_ioctl( fd, op, arg );
+        if (logged++ < 5)  /* a request number this file builds differently from ntsync_tmp.h */
+            fprintf( stderr, "horizon: ntsync fd %d: unknown request %#x\n", fd, (unsigned int)request );
+        errno = ENOTTY;
+        return -1;
+    }
+    return ioctl( fd, request, arg );
+}
+
+int horizon_close( int fd )
+{
+    if (IS_DIR(fd)) return horizon_dirfd_close( fd );
+    if (!IS_SHIM(fd)) horizon_socks_close( fd );
+    return IS_SHIM(fd) ? hz_close( fd ) : close( fd );
+}
+
+int horizon_dup( int fd )
+{
+    if (IS_DIR(fd)) return horizon_dirfd_dup( fd );
+    return IS_SHIM(fd) ? hz_dup( fd ) : dup( fd );
+}
+
+/* hzposix sends a dup of newlib files, BSD sockets and directory fds */
+static void __attribute__((constructor)) init_fd_passing(void)
+{
+    hz_set_external_fd_ops( horizon_dup, horizon_close );
+}
+
+int horizon_dup2( int fd, int fd2 )
+{
+    if (IS_DIR(fd) || IS_DIR(fd2)) { errno = EBADF; return -1; }
+    if (IS_SHIM(fd) || IS_SHIM(fd2)) return hz_dup2( fd, fd2 );
+    return dup2( fd, fd2 );
+}
+
+int horizon_fcntl( int fd, int cmd, ... )
+{
+    va_list ap;
+    long arg;
+
+    va_start( ap, cmd );
+    arg = va_arg( ap, long );
+    va_end( ap );
+    if (IS_DIR(fd))
+    {
+        switch (cmd)
+        {
+        case F_GETFD:
+        case F_SETFD: return 0;  /* FD_CLOEXEC: nothing ever execs */
+        case F_GETFL: return O_RDONLY;
+        default: errno = EINVAL; return -1;
+        }
+    }
+    if (!IS_SHIM(fd)) return fcntl( fd, cmd, arg );
+    switch (cmd)  /* newlib values to Linux values (hzposix) */
+    {
+    case F_GETFD: return hz_fcntl( fd, HZ_F_GETFD, 0 );
+    case F_SETFD: return hz_fcntl( fd, HZ_F_SETFD, (arg & FD_CLOEXEC) ? HZ_FD_CLOEXEC : 0 );
+    case F_GETFL:
+    {
+        int fl = hz_fcntl( fd, HZ_F_GETFL, 0 ), ret;
+        if (fl == -1) return -1;
+        ret = (fl & 3) == HZ_O_WRONLY ? O_WRONLY : (fl & 3) == HZ_O_RDWR ? O_RDWR : O_RDONLY;
+        return ret | ((fl & HZ_O_NONBLOCK) ? O_NONBLOCK : 0);
+    }
+    case F_SETFL: return hz_fcntl( fd, HZ_F_SETFL, (arg & O_NONBLOCK) ? HZ_O_NONBLOCK : 0 );
+    case F_DUPFD: return hz_fcntl( fd, HZ_F_DUPFD, (int)arg );
+    default: errno = EINVAL; return -1;
+    }
+}
+
+int horizon_fstat( int fd, struct stat *st )
+{
+    if (IS_DIR(fd)) return horizon_dirfd_fstat( fd, st );
+    if (!IS_SHIM(fd))
+    {
+        if (!fstat( fd, st )) return 0;
+        /* stdin and its dups have no fstat (ENOSYS): report a character device, like /dev/null */
+        if (errno != ENOSYS) return -1;
+        memset( st, 0, sizeof(*st) );
+        st->st_mode = S_IFCHR | 0666;
+        st->st_nlink = 1;
+        return 0;
+    }
+    memset( st, 0, sizeof(*st) );
+    st->st_mode = S_IFIFO | 0600;   /* the wineserver only asks "is it a pipe/socket" */
+    st->st_nlink = 1;
+    return 0;
+}
+
+int horizon_pipe( int fds[2] ) { return hz_pipe( fds ); }
+int horizon_pipe2( int fds[2], int flags ) { return hz_pipe2( fds, flags ); }
+
+int horizon_socketpair( int domain, int type, int protocol, int sv[2] )
+{
+    return hz_socketpair( domain, type, protocol, sv );
+}
+
+/* libounce's msghdr has the BSD layout, hzposix wants Linux's */
+static int convert_msg( const struct msghdr *msg, struct hz_msghdr *hz, struct hz_iovec *iov,
+                        unsigned char *ctl, size_t ctl_size )
+{
+    size_t i;
+
+    if ((size_t)msg->msg_iovlen > 64) { errno = EINVAL; return -1; }
+    for (i = 0; i < (size_t)msg->msg_iovlen; i++)
+    {
+        iov[i].iov_base = msg->msg_iov[i].iov_base;
+        iov[i].iov_len = msg->msg_iov[i].iov_len;
+    }
+    memset( hz, 0, sizeof(*hz) );
+    hz->msg_iov = iov;
+    hz->msg_iovlen = msg->msg_iovlen;
+    hz->msg_control = ctl_size ? ctl : NULL;
+    hz->msg_controllen = ctl_size;
+    return 0;
+}
+
+ssize_t horizon_sendmsg( int fd, const struct msghdr *msg, int flags )
+{
+    struct hz_iovec iov[64];
+    struct hz_msghdr hz;
+    unsigned char ctl[HZ_CMSG_SPACE(HZ_SCM_MAX_FDS * sizeof(int))];
+    size_t ctl_size = 0;
+    struct cmsghdr *c;
+
+    if (!IS_SHIM(fd)) return horizon_socks_sendmsg( fd, msg, flags );
+
+    for (c = CMSG_FIRSTHDR( (struct msghdr *)msg ); c; c = CMSG_NXTHDR( (struct msghdr *)msg, c ))
+    {
+        size_t n = c->cmsg_len - CMSG_LEN(0);
+        struct hz_cmsghdr *h = (struct hz_cmsghdr *)(ctl + ctl_size);
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+        if (ctl_size + HZ_CMSG_SPACE(n) > sizeof(ctl)) { errno = EINVAL; return -1; }
+        h->cmsg_len = HZ_CMSG_LEN(n);
+        h->cmsg_level = HZ_SOL_SOCKET;
+        h->cmsg_type = HZ_SCM_RIGHTS;
+        memcpy( HZ_CMSG_DATA(h), CMSG_DATA(c), n );
+        ctl_size += HZ_CMSG_SPACE(n);
+    }
+    if (convert_msg( msg, &hz, iov, ctl, ctl_size )) return -1;
+    return hz_sendmsg( fd, &hz, flags & MSG_DONTWAIT ? HZ_MSG_DONTWAIT : 0 );
+}
+
+ssize_t horizon_recvmsg( int fd, struct msghdr *msg, int flags )
+{
+    struct hz_iovec iov[64];
+    struct hz_msghdr hz;
+    unsigned char ctl[HZ_CMSG_SPACE(HZ_SCM_MAX_FDS * sizeof(int))];
+    struct hz_cmsghdr *h;
+    size_t out = 0;
+    ssize_t ret;
+
+    if (!IS_SHIM(fd)) return horizon_socks_recvmsg( fd, msg, flags );
+
+    if (convert_msg( msg, &hz, iov, ctl, msg->msg_controllen ? sizeof(ctl) : 0 )) return -1;
+    if ((ret = hz_recvmsg( fd, &hz, flags & MSG_DONTWAIT ? HZ_MSG_DONTWAIT : 0 )) < 0) return ret;
+
+    msg->msg_flags = (hz.msg_flags & HZ_MSG_CTRUNC) ? MSG_CTRUNC : 0;
+    for (h = HZ_CMSG_FIRSTHDR( &hz ); h; h = HZ_CMSG_NXTHDR( &hz, h ))
+    {
+        size_t n = h->cmsg_len - HZ_CMSG_LEN(0);
+        struct cmsghdr *c = (struct cmsghdr *)((char *)msg->msg_control + out);
+        if (out + CMSG_SPACE(n) > msg->msg_controllen) { msg->msg_flags |= MSG_CTRUNC; break; }
+        c->cmsg_len = CMSG_LEN(n);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        memcpy( CMSG_DATA(c), HZ_CMSG_DATA(h), n );
+        out += CMSG_SPACE(n);
+    }
+    msg->msg_controllen = out;
+    return ret;
+}
+
+static int poll_fds( struct pollfd *fds, nfds_t nfds, int timeout )
+{
+    nfds_t i, shim = 0;
+
+    for (i = 0; i < nfds; i++) if (IS_SHIM(fds[i].fd)) shim++;
+    if (!shim) return poll( fds, nfds, timeout );
+    /* same layout and bit values in BSD and Linux; hz_poll takes shim and BSD fds together */
+    return hz_poll( (struct hz_pollfd *)fds, nfds, timeout );
+}
+
+int horizon_poll( struct pollfd *fds, nfds_t nfds, int timeout )
+{
+    /* while a SOCKS5 handshake runs, its socket stays out of the poll */
+    if (horizon_socks_handshaking()) return horizon_socks_poll( fds, nfds, timeout, poll_fds );
+    return poll_fds( fds, nfds, timeout );
+}
+
+int horizon_select( int nfds, hz_fd_set *r, hz_fd_set *w, hz_fd_set *e, struct timeval *tv )
+{
+    struct hz_timeval htv, *ptv = NULL;
+    if (tv) { htv.tv_sec = tv->tv_sec; htv.tv_usec = tv->tv_usec; ptv = &htv; }
+    return hz_select( nfds, r, w, e, ptv );
+}
+
+int horizon_shutdown( int fd, int how )
+{
+    return IS_SHIM(fd) ? hz_shutdown( fd, how ) : shutdown( fd, how );
+}
+
+int horizon_pthread_kill( pthread_t thread, int sig )
+{
+    if (pthread_equal( thread, pthread_self() )) return hz_raise( sig ) ? errno : 0;
+    /* another thread: suspend is cooperative (horizon/README.md) */
+    (void)sig;
+    return ENOSYS;
+}
+
+pid_t horizon_fork(void) { errno = ENOSYS; return -1; }
+
+int horizon_execv( const char *path, char *const argv[] )
+{
+    (void)path; (void)argv;
+    errno = ENOSYS;
+    return -1;
+}
+
+pid_t horizon_gettid(void)
+{
+    return (pid_t)hz_thread_self();
+}
+
+long horizon_syscall( long nr, ... )
+{
+    (void)nr;
+    errno = ENOSYS;  /* futex/membarrier users switch themselves off */
+    return -1;
+}
+
+int horizon_shm_open( const char *name, int oflag, mode_t mode )
+{
+    (void)name; (void)oflag; (void)mode;
+    errno = ENOSYS;
+    return -1;
+}
+
+int horizon_shm_unlink( const char *name )
+{
+    (void)name;
+    errno = ENOSYS;
+    return -1;
+}
+
+struct horizon_iovec { void *iov_base; size_t iov_len; };
+
+ssize_t horizon_writev( int fd, const struct horizon_iovec *iov, int iovcnt )
+{
+    ssize_t total = 0;
+    int i;
+
+    for (i = 0; i < iovcnt; i++)
+    {
+        size_t done = 0;
+        while (done < iov[i].iov_len)
+        {
+            ssize_t r = horizon_write( fd, (const char *)iov[i].iov_base + done, iov[i].iov_len - done );
+            if (r < 0) return total ? total : -1;
+            done += r;
+            total += r;
+        }
+    }
+    return total;
+}
+
+#include <sys/statvfs.h>
+struct statfs { long f_type, f_bsize; unsigned long f_blocks, f_bfree, f_bavail, f_files, f_ffree; long f_namelen, f_frsize; };
+
+int horizon_fstatvfs( int fd, struct statvfs *st )
+{
+    if (IS_SHIM(fd)) { errno = EINVAL; return -1; }
+    /* newlib has no fstatvfs; every Wine file is on the SD card */
+    return statvfs( "sdmc:/", st );
+}
+
+int horizon_fstatfs( int fd, struct statfs *st )
+{
+    struct statvfs v;
+
+    if (horizon_fstatvfs( fd, &v )) return -1;
+    memset( st, 0, sizeof(*st) );
+    st->f_type = 0x2011BAB0;  /* exFAT magic, as Linux reports it */
+    st->f_bsize = v.f_bsize;
+    st->f_frsize = v.f_frsize;
+    st->f_blocks = v.f_blocks;
+    st->f_bfree = v.f_bfree;
+    st->f_bavail = v.f_bavail;
+    st->f_files = v.f_files;
+    st->f_ffree = v.f_ffree;
+    st->f_namelen = 255;
+    return 0;
+}
+
+struct utsname { char sysname[65], nodename[65], release[65], version[65], machine[65]; };
+
+int horizon_uname( struct utsname *buf )
+{
+    memset( buf, 0, sizeof(*buf) );
+    strcpy( buf->sysname, "Horizon" );
+    strcpy( buf->nodename, "switch2" );
+    strcpy( buf->release, "0" );
+    strcpy( buf->version, "kaiHEN" );
+    strcpy( buf->machine, "aarch64" );
+    return 0;
+}
+
+long horizon_sysconf( int name )
+{
+    switch (name)
+    {
+    case _SC_PAGESIZE:         return 4096;
+    case _SC_NPROCESSORS_ONLN:
+    case _SC_NPROCESSORS_CONF: return 8;  /* TODO: svcGetInfo(CoreMask) of the process */
+    case _SC_CLK_TCK:          return 100;
+    case _SC_PHYS_PAGES:
+    {
+        /* HZ_RAM_MB (env.txt) reports less, for games that size their heaps by RAM */
+        const char *mb = getenv( "HZ_RAM_MB" );
+        unsigned long long ram = (mb && atoll( mb ) > 0 ? atoll( mb ) : 8879ull) * 1024 * 1024;
+        return (long)(ram / 4096);
+    }
+    default: errno = EINVAL; return -1;
+    }
+}
+
+/* build.sh renames the GPU driver's allocation calls to these. Its blocks of 1 MB and up come from
+ * the lazy region, since they ran out of or fragmented the malloc heap, which stays as fallback. */
+#include <malloc.h>
+#include <stdio.h>
+
+extern void hz_lazy_release_logged( const char *who, void *p );  /* horizon_gpumem.c */
+
+/* jitCreate needs twice the code buffer, too much for malloc's heap when FEX grows it.
+ * While this is set on the calling thread, big blocks come from the lazy region. */
+static __thread int jit_lazy;
+void hz_jit_lazy( int on ) { jit_lazy = on; }
+
+void *__libnx_aligned_alloc( size_t alignment, size_t size )
+{
+    if (jit_lazy && size >= ((size_t)1 << 20))
+    {
+        void *p = hz_lazy_alloc( size, alignment );
+        if (p)
+        {
+            fprintf( stderr, "nro: JIT block %p-%p (%zu KB)\n", p, (char *)p + size, size >> 10 );
+            return p;
+        }
+    }
+    return aligned_alloc( alignment, size );
+}
+
+void __libnx_free( void *p )
+{
+    if (hz_lazy_owns( p )) hz_lazy_release_logged( "libnx (JIT)", p );
+    else free( p );
+}
+
+
