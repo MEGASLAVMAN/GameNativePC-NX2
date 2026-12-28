@@ -10,9 +10,16 @@ Runs PC games (Windows, 64-bit) on Nintendo Switch 2 homebrew, without the Steam
 
 ### What this project adds
 
-- Game selection screen with cover art (`horizon/src/nro_menu.h`).
+- Game library screen with cover art (`horizon/src/nro_menu.h`).
+- Per-game settings: general, graphics, emulation, controller and advanced.
+- Add games from the SD card with a file browser.
+- English and Portuguese menu.
 - Switch controller as keyboard and mouse (`SG_KBM=1`).
 - FPS, GPU and memory counter (`SG_HUD=1`).
+
+### Menu controls
+
+A: play. Y: settings. X: add game. Minus: switch language. Plus: exit.
 
 ### Game list
 
@@ -39,9 +46,16 @@ Roda jogos de PC (Windows, 64 bits) no Nintendo Switch 2 com homebrew, sem o cli
 
 ### O que este projeto acrescenta
 
-- Tela de escolha de jogo com capa (`horizon/src/nro_menu.h`).
+- Biblioteca de jogos com capa (`horizon/src/nro_menu.h`).
+- Configurações por jogo: geral, gráficos, emulação, controle e avançado.
+- Adicionar jogos do cartão por um navegador de arquivos.
+- Menu em português e inglês.
 - Controle do Switch como teclado e mouse (`SG_KBM=1`).
 - Contador de FPS, GPU e memória (`SG_HUD=1`).
+
+### Controles do menu
+
+A: jogar. Y: configurações. X: adicionar jogo. Menos: trocar idioma. Mais: sair.
 
 ### Lista de jogos
 

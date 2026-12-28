@@ -1,6 +1,8 @@
 /* GameNativePC NX2: tela de escolha do jogo, antes de o motor iniciar.
  * sdmc:/SteamNX2/wine/games.txt, uma linha por jogo: Nome|programa|capa|env (capa e env opcionais).
  * A capa e RGBA cru de 300x450. Autor: MEGASLAVMAN. */
+#include <dirent.h>
+#include <strings.h>
 #define MENU_MAX 32
 #define COVER_W 300
 #define COVER_H 450
@@ -114,8 +116,62 @@ static void menu_rect( int x, int y, int w, int h, u32 color )
         for (int i = x < 0 ? 0 : x; i < x + w && i < 1280; i++) menu_px[j * menu_stride + i] = color;
 }
 
+static int menu_en;
+static const char *menu_tr( const char *s )
+{
+    static const char *const t[][2] = {
+        {"Geral","General"},
+        {"Graficos","Graphics"},
+        {"Emulacao","Emulation"},
+        {"Controle","Controls"},
+        {"Avancado","Advanced"},
+        {"Padrao","Default"},
+        {"Ligado","On"},
+        {"Desligado","Off"},
+        {"Ligada","On"},
+        {"Desligada","Off"},
+        {"Sem limite","No limit"},
+        {"Contador FPS / GPU / RAM","FPS / GPU / RAM counter"},
+        {"Limite de FPS","FPS limit"},
+        {"Sincronia vertical","VSync"},
+        {"Filtro anisotropico","Anisotropic filtering"},
+        {"Memoria de video","Video memory"},
+        {"Threads de shader","Shader threads"},
+        {"Blocos multiplos (FEX)","Multiblock (FEX)"},
+        {"Ordem de memoria TSO","TSO memory ordering"},
+        {"x87 com menos precisao","Reduced x87 precision"},
+        {"Nucleos para o jogo","CPU cores for the game"},
+        {"Controle como teclado/mouse","Gamepad as keyboard/mouse"},
+        {"Velocidade da camera","Camera speed"},
+        {"Controle HID","HID gamepad"},
+        {"Coletor de memoria Unity","Unity garbage collector"},
+        {"Registro (log)","Logging"},
+        {"So erros","Errors only"},
+        {"Nenhum","None"},
+        {"Completo","Full"},
+        {"Nome","Name"},
+        {"Nome do jogo","Game name"},
+        {"Variaveis extras","Extra variables"},
+        {"(nenhuma)","(none)"},
+        {"Remover da lista","Remove from list"},
+        {"A de novo para remover","Press A again to remove"},
+        {"(os arquivos ficam)","(files are kept)"},
+        {"Biblioteca","Library"},
+        {"Adicionar jogo","Add game"},
+        {"Nenhum jogo. Aperte X para adicionar.","No games. Press X to add one."},
+        {"Nenhuma pasta ou .exe aqui","No folders or .exe here"},
+        {"[pasta] ","[folder] "},
+        {"A: jogar   Y: configuracoes   X: adicionar jogo   +: sair   -: English","A: play   Y: settings   X: add game   +: exit   -: Portugues"},
+        {"L/R: aba   Cima/Baixo: opcao   Esquerda/Direita: mudar   B: salvar e voltar","L/R: tab   Up/Down: option   Left/Right: change   B: save and back"},
+        {"A: entrar ou escolher   B: voltar   +: cancelar","A: open or select   B: back   +: cancel"},
+    };
+    for (unsigned i = 0; menu_en && i < sizeof(t) / sizeof(t[0]); i++) if (!strcmp( s, t[i][0] )) return t[i][1];
+    return s;
+}
+
 static void menu_text( int x, int y, const char *s, int scale, u32 color )
 {
+    s = menu_tr( s );
     for (; *s; s++, x += 12 * scale)
     {
         if (*s < 32 || *s > 126) continue;
@@ -127,6 +183,7 @@ static void menu_text( int x, int y, const char *s, int scale, u32 color )
 
 static void menu_center( int y, const char *s, int scale, u32 color )
 {
+    s = menu_tr( s );
     menu_text( 640 - (int)strlen( s ) * 6 * scale, y, s, scale, color );
 }
 
@@ -187,57 +244,412 @@ static int menu_load( struct menu_game *games )
     return n;
 }
 
+
+/* Ajustes por jogo. A primeira escolha ("Padrao") nao grava nada e vale o env.txt.
+ * Chave com ponto entra no DXVK_CONFIG; valor @ remove a variavel. */
+struct menu_opt { int tab; const char *label, *key; const char *names[6], *values[6]; };
+static const char *const menu_tabs[] = { "Geral", "Graficos", "Emulacao", "Controle", "Avancado" };
+#define TABS 5
+static const struct menu_opt menu_opts[] =
+{
+    { 0, "Contador FPS / GPU / RAM", "SG_HUD", { "Padrao", "Ligado", "Desligado" }, { 0, "1", "@" } },
+    { 1, "Limite de FPS", "DXVK_FRAME_RATE", { "Padrao", "30", "40", "60", "Sem limite" }, { 0, "30", "40", "60", "0" } },
+    { 1, "Sincronia vertical", "dxgi.syncInterval", { "Padrao", "Ligada", "Desligada" }, { 0, "1", "0" } },
+    { 1, "Filtro anisotropico", "d3d11.samplerAnisotropy", { "Padrao", "2x", "4x", "8x", "16x" }, { 0, "2", "4", "8", "16" } },
+    { 1, "Memoria de video", "dxgi.maxDeviceMemory", { "Padrao", "1 GB", "2 GB", "3 GB", "4 GB" }, { 0, "1024", "2048", "3072", "4096" } },
+    { 1, "Threads de shader", "dxvk.numCompilerThreads", { "Padrao", "1", "2", "3", "4" }, { 0, "1", "2", "3", "4" } },
+    { 2, "Blocos multiplos (FEX)", "FEX_MULTIBLOCK", { "Padrao", "Ligado", "Desligado" }, { 0, "1", "0" } },
+    { 2, "Ordem de memoria TSO", "FEX_TSOENABLED", { "Padrao", "Ligada", "Desligada" }, { 0, "1", "0" } },
+    { 2, "x87 com menos precisao", "FEX_X87REDUCEDPRECISION", { "Padrao", "Ligado", "Desligado" }, { 0, "1", "0" } },
+    { 2, "Nucleos para o jogo", "WINE_CPU_TOPOLOGY", { "Padrao", "2", "3", "4" }, { 0, "2", "3", "4" } },
+    { 3, "Controle como teclado/mouse", "SG_KBM", { "Padrao", "Ligado", "Desligado" }, { 0, "1", "@" } },
+    { 3, "Velocidade da camera", "SG_SENS", { "Padrao", "50%", "75%", "100%", "150%", "200%" }, { 0, "50", "75", "100", "150", "200" } },
+    { 3, "Controle HID", "WINE_HORIZON_HID_PAD", { "Padrao", "Ligado", "Desligado" }, { 0, "1", "0" } },
+    { 4, "Coletor de memoria Unity", "GC_DONT_GC", { "Padrao", "Desligado", "Ligado" }, { 0, "1", "@" } },
+    { 4, "Registro (log)", "WINEDEBUG", { "Padrao", "So erros", "Nenhum", "Completo" }, { 0, "err+all", "-all", "err+all,warn+module,+loaddll,+process" } },
+};
+#define NOPTS ((int)(sizeof(menu_opts) / sizeof(menu_opts[0])))
+
+static Framebuffer menu_fb;
+static PadState menu_pad;
+
+static u64 menu_input(void)
+{
+    padUpdate( &menu_pad );
+    return padGetButtonsDown( &menu_pad );
+}
+
+static void menu_begin( const char *title )
+{
+    u32 stride;
+    menu_px = framebufferBegin( &menu_fb, &stride );
+    menu_stride = stride / 4;
+    menu_rect( 0, 0, 1280, 720, RGBA8_MAXALPHA( 23, 26, 33 ) );
+    menu_rect( 0, 0, 1280, 80, RGBA8_MAXALPHA( 27, 40, 56 ) );
+    menu_text( 32, 16, title, 2, RGBA8_MAXALPHA( 255, 255, 255 ) );
+    menu_text( 1110, 28, "MEGASLAVMAN", 1, RGBA8_MAXALPHA( 143, 152, 160 ) );
+}
+
+static void menu_end( const char *help )
+{
+    menu_rect( 0, 672, 1280, 48, RGBA8_MAXALPHA( 27, 40, 56 ) );
+    menu_center( 684, help, 1, RGBA8_MAXALPHA( 143, 152, 160 ) );
+    framebufferEnd( &menu_fb );
+}
+
+static int menu_keyboard( const char *title, char *text, int size )
+{
+    SwkbdConfig kbd;
+    char out[256] = "";
+    Result rc;
+
+    if (R_FAILED( swkbdCreate( &kbd, 0 ) )) return 0;
+    swkbdConfigMakePresetDefault( &kbd );
+    swkbdConfigSetGuideText( &kbd, menu_tr( title ) );
+    swkbdConfigSetInitialText( &kbd, text );
+    rc = swkbdShow( &kbd, out, sizeof(out) );
+    swkbdClose( &kbd );
+    if (R_FAILED( rc )) return 0;
+    snprintf( text, size, "%s", out );
+    return 1;
+}
+
+static void menu_cfg_path( const struct menu_game *g, char *path, int size )
+{
+    u32 h = 2166136261u;
+    for (const char *p = g->exe; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    snprintf( path, size, "sdmc:" WINE_DIR "/config/%08x.cfg", h );
+}
+
+/* sel[i] = escolha de menu_opts[i]; extra = linha livre CHAVE=VALOR; CHAVE=VALOR */
+static void menu_cfg_load( const struct menu_game *g, int *sel, char *extra, int extra_size )
+{
+    char path[600], line[512], *eq;
+    FILE *f;
+
+    memset( sel, 0, NOPTS * sizeof(*sel) );
+    extra[0] = 0;
+    menu_cfg_path( g, path, sizeof(path) );
+    if (!(f = fopen( path, "r" ))) return;
+    while (fgets( line, sizeof(line), f ))
+    {
+        line[strcspn( line, "\r\n" )] = 0;
+        if (!(eq = strchr( line, '=' ))) continue;
+        *eq++ = 0;
+        if (!strcmp( line, "EXTRA" )) { snprintf( extra, extra_size, "%s", eq ); continue; }
+        for (int i = 0; i < NOPTS; i++)
+            if (!strcmp( line, menu_opts[i].key ))
+                for (int v = 1; v < 6 && menu_opts[i].values[v]; v++)
+                    if (!strcmp( eq, menu_opts[i].values[v] )) sel[i] = v;
+    }
+    fclose( f );
+}
+
+static void menu_cfg_save( const struct menu_game *g, const int *sel, const char *extra )
+{
+    char path[600];
+    FILE *f;
+
+    mkdir( "sdmc:" WINE_DIR "/config", 0777 );
+    menu_cfg_path( g, path, sizeof(path) );
+    if (!(f = fopen( path, "w" ))) return;
+    for (int i = 0; i < NOPTS; i++)
+        if (sel[i]) fprintf( f, "%s=%s\n", menu_opts[i].key, menu_opts[i].values[sel[i]] );
+    if (extra[0]) fprintf( f, "EXTRA=%s\n", extra );
+    fclose( f );
+}
+
+static void menu_set( const char *key, const char *value )
+{
+    fprintf( stderr, "nro: ajuste %s=%s\n", key, value );
+    if (!strcmp( value, "@" )) unsetenv( key );
+    else if (strchr( key, '.' ))
+    {
+        const char *old = getenv( "DXVK_CONFIG" );
+        char all[1024];
+        snprintf( all, sizeof(all), "%s%s%s = %s", old ? old : "dxvk.numCompilerThreads = 2", "; ", key, value );
+        setenv( "DXVK_CONFIG", all, 1 );
+    }
+    else setenv( key, value, 1 );
+}
+
+static void menu_cfg_apply( const struct menu_game *g )
+{
+    int sel[NOPTS];
+    char extra[256], *p, *next, *eq;
+
+    menu_cfg_load( g, sel, extra, sizeof(extra) );
+    for (int i = 0; i < NOPTS; i++)
+        if (sel[i]) menu_set( menu_opts[i].key, menu_opts[i].values[sel[i]] );
+    for (p = extra; p && *p; p = next)
+    {
+        if ((next = strchr( p, ';' ))) *next++ = 0;
+        while (*p == ' ') p++;
+        if (!(eq = strchr( p, '=' )) || eq == p) continue;
+        *eq = 0;
+        menu_set( p, eq + 1 );
+    }
+}
+
+static void menu_save_list( const struct menu_game *games, int n )
+{
+    FILE *f = fopen( "sdmc:" WINE_DIR "/games.txt", "w" );
+    if (!f) return;
+    fprintf( f, "# Nome|programa.exe|capa (300x450 RGBA)|env extra (opcional)\n" );
+    for (int i = 0; i < n; i++)
+        fprintf( f, "%s|%s|%s|%s\n", games[i].name, games[i].exe, games[i].cover, games[i].env );
+    fclose( f );
+}
+
+/* Retorna 1 se o jogo deve sair da lista. */
+static int menu_settings( struct menu_game *g, int *renamed )
+{
+    int sel[NOPTS], tab = 0, row = 0, confirm = 0, remove_game = 0;
+    char extra[256];
+
+    menu_cfg_load( g, sel, extra, sizeof(extra) );
+    while (appletMainLoop())
+    {
+        int idx[8], rows = 0, total;
+        u64 down = menu_input();
+
+        for (int i = 0; i < NOPTS; i++) if (menu_opts[i].tab == tab) idx[rows++] = i;
+        total = rows + (tab == 0 ? 3 : 0);  /* Geral: nome, variaveis, remover */
+        if (down & (HidNpadButton_B | HidNpadButton_Plus)) break;
+        if (down & (HidNpadButton_L | HidNpadButton_R))
+        {
+            tab = (tab + (down & HidNpadButton_R ? 1 : TABS - 1)) % TABS;
+            row = confirm = 0;
+            continue;
+        }
+        if (down & HidNpadButton_AnyUp) { row = (row + total - 1) % total; confirm = 0; }
+        if (down & HidNpadButton_AnyDown) { row = (row + 1) % total; confirm = 0; }
+        if (row < rows && (down & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_A)))
+        {
+            const struct menu_opt *o = &menu_opts[idx[row]];
+            int count = 0;
+            while (count < 6 && o->names[count]) count++;
+            sel[idx[row]] = (sel[idx[row]] + (down & HidNpadButton_AnyLeft ? count - 1 : 1)) % count;
+        }
+        else if (tab == 0 && (down & HidNpadButton_A))
+        {
+            if (row == rows && menu_keyboard( "Nome do jogo", g->name, sizeof(g->name) ))
+            {
+                for (char *p = g->name; *p; p++) if (*p == '|') *p = ' ';
+                *renamed = 1;
+            }
+            else if (row == rows + 1) menu_keyboard( "CHAVE=VALOR; CHAVE=VALOR", extra, sizeof(extra) );
+            else if (row == rows + 2)
+            {
+                if (confirm) { remove_game = 1; break; }
+                confirm = 1;
+            }
+        }
+
+        menu_begin( g->name );
+        for (int t = 0, x = 32; t < TABS; t++)
+        {
+            int w = (int)strlen( menu_tr( menu_tabs[t] ) ) * 24 + 40;
+            if (t == tab) menu_rect( x, 96, w, 60, RGBA8_MAXALPHA( 102, 192, 244 ) );
+            menu_text( x + 20, 102, menu_tabs[t], 2, t == tab ? RGBA8_MAXALPHA( 23, 26, 33 ) : RGBA8_MAXALPHA( 199, 213, 224 ) );
+            x += w + 12;
+        }
+        for (int i = 0; i < total; i++)
+        {
+            int y = 180 + i * 72;
+            const char *label, *value;
+            menu_rect( 32, y, 1216, 62, i == row ? RGBA8_MAXALPHA( 42, 71, 94 ) : RGBA8_MAXALPHA( 30, 38, 52 ) );
+            if (i < rows) { label = menu_opts[idx[i]].label; value = menu_opts[idx[i]].names[sel[idx[i]]]; }
+            else if (i == rows) { label = "Nome"; value = g->name; }
+            else if (i == rows + 1) { label = "Variaveis extras"; value = extra[0] ? extra : "(nenhuma)"; }
+            else { label = "Remover da lista"; value = confirm ? "A de novo para remover" : "(os arquivos ficam)"; }
+            menu_text( 56, y + 19, label, 1, RGBA8_MAXALPHA( 255, 255, 255 ) );
+            {
+                char shortv[48];
+                snprintf( shortv, sizeof(shortv), "%.40s", menu_tr( value ) );
+                menu_text( 1224 - (int)strlen( shortv ) * 12, y + 19, shortv, 1, RGBA8_MAXALPHA( 102, 192, 244 ) );
+            }
+        }
+        menu_end( "L/R: aba   Cima/Baixo: opcao   Esquerda/Direita: mudar   B: salvar e voltar" );
+    }
+    if (!remove_game) menu_cfg_save( g, sel, extra );
+    return remove_game;
+}
+
+#define BROWSE_MAX 512
+struct menu_entry { char name[256]; int dir; };
+
+static int menu_cmp( const void *a, const void *b )
+{
+    const struct menu_entry *x = a, *y = b;
+    return x->dir != y->dir ? y->dir - x->dir : strcasecmp( x->name, y->name );
+}
+
+static int menu_list_dir( const char *dir, struct menu_entry *list )
+{
+    char path[800];
+    struct dirent *e;
+    struct stat st;
+    int n = 0;
+    DIR *d;
+
+    snprintf( path, sizeof(path), "sdmc:%s/", dir );
+    if (!(d = opendir( path ))) return 0;
+    while (n < BROWSE_MAX && (e = readdir( d )))
+    {
+        size_t len = strlen( e->d_name );
+        int isdir;
+        if (e->d_name[0] == '.') continue;
+        snprintf( path, sizeof(path), "sdmc:%s/%s", dir, e->d_name );
+        isdir = !stat( path, &st ) && S_ISDIR( st.st_mode );
+        if (!isdir && (len < 4 || strcasecmp( e->d_name + len - 4, ".exe" ))) continue;
+        snprintf( list[n].name, sizeof(list[n].name), "%s", e->d_name );
+        list[n++].dir = isdir;
+    }
+    closedir( d );
+    qsort( list, n, sizeof(*list), menu_cmp );
+    return n;
+}
+
+/* Escolhe um .exe no cartao e acrescenta o jogo. Retorna 1 se acrescentou. */
+static int menu_add( struct menu_game *g )
+{
+    static struct menu_entry list[BROWSE_MAX];
+    char dir[512] = "/switch/wine/drive_c", path[800];
+    int n = menu_list_dir( dir, list ), sel = 0;
+
+    while (appletMainLoop())
+    {
+        u64 down = menu_input();
+        char *slash;
+
+        if (down & HidNpadButton_Plus) return 0;
+        if (down & HidNpadButton_B)
+        {
+            if (!dir[0]) return 0;
+            if ((slash = strrchr( dir, '/' ))) *slash = 0;
+            n = menu_list_dir( dir, list );
+            sel = 0;
+        }
+        if (n && (down & HidNpadButton_AnyUp)) sel = (sel + n - 1) % n;
+        if (n && (down & HidNpadButton_AnyDown)) sel = (sel + 1) % n;
+        if (n && (down & HidNpadButton_A))
+        {
+            if (list[sel].dir)
+            {
+                size_t len = strlen( dir );
+                snprintf( dir + len, sizeof(dir) - len, "/%s", list[sel].name );
+                n = menu_list_dir( dir, list );
+                sel = 0;
+            }
+            else
+            {
+                FILE *c;
+                memset( g, 0, sizeof(*g) );
+                slash = strrchr( dir, '/' );
+                snprintf( g->name, sizeof(g->name), "%.63s", slash ? slash + 1 : list[sel].name );
+                menu_keyboard( "Nome do jogo", g->name, sizeof(g->name) );
+                if (!g->name[0]) return 0;
+                for (char *p = g->name; *p; p++) if (*p == '|') *p = ' ';
+                snprintf( g->exe, sizeof(g->exe), "%s/%s", dir, list[sel].name );
+                snprintf( path, sizeof(path), "sdmc:%s/capa.raw", dir );
+                if ((c = fopen( path, "rb" )))
+                {
+                    snprintf( g->cover, sizeof(g->cover), "%.240s/capa.raw", dir );
+                    g->pix = malloc( COVER_W * COVER_H * 4 );
+                    if (g->pix && fread( g->pix, 4, COVER_W * COVER_H, c ) != COVER_W * COVER_H) { free( g->pix ); g->pix = NULL; }
+                    fclose( c );
+                }
+                return 1;
+            }
+        }
+
+        menu_begin( "Adicionar jogo" );
+        menu_text( 32, 96, dir[0] ? dir : "/", 1, RGBA8_MAXALPHA( 143, 152, 160 ) );
+        for (int i = sel > 9 ? sel - 9 : 0, row = 0; i < n && row < 10; i++, row++)
+        {
+            char name[96];
+            int y = 132 + row * 53;
+            menu_rect( 32, y, 1216, 46, i == sel ? RGBA8_MAXALPHA( 42, 71, 94 ) : RGBA8_MAXALPHA( 30, 38, 52 ) );
+            snprintf( name, sizeof(name), "%s%.80s", list[i].dir ? menu_tr( "[pasta] " ) : "", list[i].name );
+            menu_text( 56, y + 11, name, 1, list[i].dir ? RGBA8_MAXALPHA( 199, 213, 224 ) : RGBA8_MAXALPHA( 102, 192, 244 ) );
+        }
+        if (!n) menu_center( 360, "Nenhuma pasta ou .exe aqui", 1, RGBA8_MAXALPHA( 199, 213, 224 ) );
+        menu_end( "A: entrar ou escolher   B: voltar   +: cancelar" );
+    }
+    return 0;
+}
+
 /* Returns the program to run, NULL to leave the app. With no games.txt returns "" (run.txt decides). */
 static char *game_menu(void)
 {
     static struct menu_game games[MENU_MAX];
     static char chosen[512];
-    int n = menu_load( games ), sel = 0, quit = 0, start = 0, i;
-    Framebuffer fb;
-    PadState pad;
+    int n = menu_load( games ), sel = 0, start = 0, i;
     FILE *f;
 
     chosen[0] = 0;
-    if (!n) return chosen;
+    if ((f = fopen( "sdmc:" WINE_DIR "/games.txt", "r" ))) fclose( f );
+    else return chosen;
     if ((f = fopen( "sdmc:" WINE_DIR "/last-game.txt", "r" )))
     {
-        if (fscanf( f, "%d", &sel ) != 1 || sel < 0 || sel >= n) sel = 0;
+        if (fscanf( f, "%d", &sel ) != 1) sel = 0;
         fclose( f );
     }
-    if (R_FAILED( framebufferCreate( &fb, nwindowGetDefault(), 1280, 720, PIXEL_FORMAT_RGBA_8888, 2 ) )) return chosen;
-    framebufferMakeLinear( &fb );
+    if (sel < 0 || sel >= n) sel = 0;
+    if (R_FAILED( framebufferCreate( &menu_fb, nwindowGetDefault(), 1280, 720, PIXEL_FORMAT_RGBA_8888, 2 ) )) return chosen;
+    framebufferMakeLinear( &menu_fb );
     padConfigureInput( 1, HidNpadStyleSet_NpadStandard );
-    padInitializeDefault( &pad );
+    padInitializeDefault( &menu_pad );
+    if ((f = fopen( "sdmc:" WINE_DIR "/lang.txt", "r" ))) { menu_en = fgetc( f ) == 'e'; fclose( f ); }
 
-    while (appletMainLoop() && !start && !quit)
+    while (appletMainLoop() && !start)
     {
-        u32 stride;
-        u64 down;
+        u64 down = menu_input();
 
-        padUpdate( &pad );
-        down = padGetButtonsDown( &pad );
-        if (down & HidNpadButton_AnyLeft) sel = (sel + n - 1) % n;
-        if (down & HidNpadButton_AnyRight) sel = (sel + 1) % n;
-        if (down & HidNpadButton_A) start = 1;
-        if (down & HidNpadButton_Plus) quit = 1;
+        if (down & HidNpadButton_Plus) break;
+        if (down & HidNpadButton_Minus)
+        {
+            menu_en = !menu_en;
+            if ((f = fopen( "sdmc:" WINE_DIR "/lang.txt", "w" ))) { fputs( menu_en ? "en\n" : "pt\n", f ); fclose( f ); }
+        }
+        if (n && (down & HidNpadButton_AnyLeft)) sel = (sel + n - 1) % n;
+        if (n && (down & HidNpadButton_AnyRight)) sel = (sel + 1) % n;
+        if (n && (down & HidNpadButton_A)) { start = 1; continue; }
+        if ((down & HidNpadButton_X) && n < MENU_MAX && menu_add( &games[n] ))
+        {
+            sel = n++;
+            menu_save_list( games, n );
+        }
+        if (n && (down & HidNpadButton_Y))
+        {
+            int renamed = 0;
+            if (menu_settings( &games[sel], &renamed ))
+            {
+                free( games[sel].pix );
+                memmove( &games[sel], &games[sel + 1], (n - sel - 1) * sizeof(games[0]) );
+                n--;
+                if (sel >= n) sel = 0;
+                renamed = 1;
+            }
+            if (renamed) menu_save_list( games, n );
+        }
 
-        menu_px = framebufferBegin( &fb, &stride );
-        menu_stride = stride / 4;
-        menu_rect( 0, 0, 1280, 720, RGBA8_MAXALPHA( 23, 26, 33 ) );
-        menu_rect( 0, 0, 1280, 80, RGBA8_MAXALPHA( 27, 40, 56 ) );
-        menu_text( 32, 16, "GameNativePC NX2", 2, RGBA8_MAXALPHA( 255, 255, 255 ) );
-        menu_text( 1060, 28, "MEGASLAVMAN", 1, RGBA8_MAXALPHA( 143, 152, 160 ) );
+        menu_begin( "GameNativePC NX2" );
+        menu_text( 32, 100, "Biblioteca", 1, RGBA8_MAXALPHA( 102, 192, 244 ) );
         if (n > 2 || (n == 2 && sel == 1)) menu_cover( &games[(sel + n - 1) % n], 310, 350, 240, 360, 1 );
         if (n > 2 || (n == 2 && sel == 0)) menu_cover( &games[(sel + 1) % n], 970, 350, 240, 360, 1 );
-        menu_rect( 640 - 156, 350 - 231, 312, 462, RGBA8_MAXALPHA( 102, 192, 244 ) );
-        menu_cover( &games[sel], 640, 350, COVER_W, COVER_H, 0 );
-        menu_center( 600, games[sel].name, 2, RGBA8_MAXALPHA( 255, 255, 255 ) );
-        menu_center( 672, "A: abrir     +: sair", 1, RGBA8_MAXALPHA( 143, 152, 160 ) );
-        framebufferEnd( &fb );
+        if (n)
+        {
+            menu_rect( 640 - 156, 350 - 231, 312, 462, RGBA8_MAXALPHA( 102, 192, 244 ) );
+            menu_cover( &games[sel], 640, 350, COVER_W, COVER_H, 0 );
+            menu_center( 600, games[sel].name, 2, RGBA8_MAXALPHA( 255, 255, 255 ) );
+        }
+        else menu_center( 340, "Nenhum jogo. Aperte X para adicionar.", 1, RGBA8_MAXALPHA( 199, 213, 224 ) );
+        menu_end( "A: jogar   Y: configuracoes   X: adicionar jogo   +: sair   -: English" );
     }
-    framebufferClose( &fb );
-    for (i = 0; i < n; i++) { free( games[i].pix ); games[i].pix = NULL; }
-    if (!start) return NULL;
+    framebufferClose( &menu_fb );
+    if (!start) { for (i = 0; i < n; i++) free( games[i].pix ); return NULL; }
     if ((f = fopen( "sdmc:" WINE_DIR "/last-game.txt", "w" ))) { fprintf( f, "%d\n", sel ); fclose( f ); }
     if (games[sel].env[0])  /* per-game settings, over env.txt */
     {
@@ -256,6 +668,8 @@ static char *game_menu(void)
             fclose( f );
         }
     }
+    menu_cfg_apply( &games[sel] );
+    for (i = 0; i < n; i++) free( games[i].pix );
     snprintf( chosen, sizeof(chosen), "%s", games[sel].exe );
     fprintf( stderr, "nro: menu -> %s\n", chosen );
     return chosen;
