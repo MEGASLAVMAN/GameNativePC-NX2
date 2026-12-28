@@ -476,7 +476,7 @@ stage_nro() {
         "$DEVKITPRO"/portlibs/switch/lib/libpng16.a "$DEVKITPRO"/portlibs/switch/lib/libbz2.a "$DEVKITPRO"/portlibs/switch/lib/libz.a         "$DEVKITPRO"/portlibs/switch/lib/libmbedtls.a "$DEVKITPRO"/portlibs/switch/lib/libmbedx509.a "$DEVKITPRO"/portlibs/switch/lib/libmbedcrypto.a -Wl,--end-group \
         -L"$DEVKITPRO/portlibs/switch2/lib" -L"$DEVKITPRO/libounce/lib" "$d/libouncevk_hz.a" -lstdc++ "$d/kaihen-jit.o" "$d/ounce_malloc.o" -lounce -lm \
         >"$LOGS/nro.log" 2>&1 || { grep -E 'undefined reference|multiple definition|error' "$LOGS/nro.log" | sort -u | head -40; return 1; }
-    nacptool --create "GameNativePC NX2" MEGASLAVMAN 0.0.47 "$d/wine.nacp" >>"$LOGS/nro.log" 2>&1 &&
+    nacptool --create "GameNativePC NX2" MEGASLAVMAN 0.0.48 "$d/wine.nacp" >>"$LOGS/nro.log" 2>&1 &&
         elf2nro "$d/wine.elf" "$d/wine.nro" --nacp="$d/wine.nacp" $([ -f "$ROOT/icon.jpg" ] && echo --icon="$ROOT/icon.jpg") >>"$LOGS/nro.log" 2>&1 ||
         { tail -20 "$LOGS/nro.log"; return 1; }
     echo "nro: $d/wine.nro ($(stat -c %s "$d/wine.nro") bytes)"

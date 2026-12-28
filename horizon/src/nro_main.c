@@ -159,6 +159,17 @@ static char *default_program(void)
 
 #include "nro_menu.h"
 
+/* o hbloader carrega este NRO de novo quando o jogo fecha, e o menu aparece */
+static void menu_return_here( const char *self )
+{
+    static char path[512], args[600];
+
+    if (!self || !self[0] || !envHasNextLoad()) return;
+    snprintf( path, sizeof(path), "%s", self );
+    snprintf( args, sizeof(args), "\"%s\"", path );
+    fprintf( stderr, "nro: back to the menu on exit: rc %#x\n", envSetNextLoad( path, args ) );
+}
+
 /* The app leaves its NRO path in return.txt so the game ends back in it instead of hbmenu.
  * Read once and removed, a later run from hbmenu must not go there. */
 static void set_return_nro(void)
@@ -2014,6 +2025,7 @@ int main( int argc, char *argv[] )
     else
     {
         if (!(program = game_menu())) return 0;
+        if (program[0] && argc > 0) menu_return_here( argv[0] );
         if (!program[0]) program = default_program();
     }
     horizon_chain_init( argc > 0 ? argv[0] : NULL, program );

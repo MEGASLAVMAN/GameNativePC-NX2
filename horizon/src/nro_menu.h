@@ -6,6 +6,19 @@
 #define MENU_MAX 32
 #define COVER_W 300
 #define COVER_H 450
+#ifndef MENU_PREV_LOG
+#define MENU_PREV_LOG "sdmc:/SteamNX2/wine.prev.log"
+#endif
+/* capas JPG/PNG (stb_image, dominio publico) */
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_NO_THREAD_LOCALS
+#define STBI_NO_FAILURE_STRINGS
+#include "stb_image.h"
 
 struct menu_game { char name[64], exe[512], cover[256], env[256]; u32 *pix; };
 
@@ -157,6 +170,11 @@ static const char *menu_tr( const char *s )
         {"A de novo para remover","Press A again to remove"},
         {"(os arquivos ficam)","(files are kept)"},
         {"Biblioteca","Library"},
+        {"O jogo deu um erro","The game crashed"},
+        {"O app parou de repente","The app stopped unexpectedly"},
+        {"Se voce fechou pelo botao HOME, ignore.","If you closed it with HOME, ignore this."},
+        {"Ultimas linhas do registro:","Last log lines:"},
+        {"A: continuar","A: continue"},
         {"Adicionar jogo","Add game"},
         {"Nenhum jogo. Aperte X para adicionar.","No games. Press X to add one."},
         {"Nenhuma pasta ou .exe aqui","No folders or .exe here"},
@@ -207,6 +225,79 @@ static void menu_cover( const struct menu_game *g, int cx, int cy, int w, int h,
         }
 }
 
+/* capa: .raw 300x450 RGBA, ou JPG/PNG qualquer, cortado no centro e reduzido para 300x450 */
+static u32 *menu_read_cover( const char *path )
+{
+    const char *ext = strrchr( path, '.' );
+    u32 *pix = malloc( COVER_W * COVER_H * 4 );
+    char sd[800];
+    int w, h, n;
+
+    if (!pix) return NULL;
+    snprintf( sd, sizeof(sd), "sdmc:%s", path );
+    if (ext && !strcasecmp( ext, ".raw" ))
+    {
+        FILE *c = fopen( sd, "rb" );
+        if (c)
+        {
+            size_t got = fread( pix, 4, COVER_W * COVER_H, c );
+            fclose( c );
+            if (got == COVER_W * COVER_H) return pix;
+        }
+    }
+    else if (stbi_info( sd, &w, &h, &n ) && w > 0 && h > 0 && w <= 4096 && h <= 4096)
+    {
+        unsigned char *img = stbi_load( sd, &w, &h, &n, 4 );
+        if (img)
+        {
+            int cw = w, ch = w * COVER_H / COVER_W, x, y;
+            if (ch > h) { ch = h; cw = h * COVER_W / COVER_H; }
+            if (cw < 1) cw = 1;
+            if (ch < 1) ch = 1;
+            for (y = 0; y < COVER_H; y++)
+            {
+                int y0 = (h - ch) / 2 + y * ch / COVER_H, y1 = (h - ch) / 2 + (y + 1) * ch / COVER_H;
+                if (y1 <= y0) y1 = y0 + 1;
+                for (x = 0; x < COVER_W; x++)
+                {
+                    int x0 = (w - cw) / 2 + x * cw / COVER_W, x1 = (w - cw) / 2 + (x + 1) * cw / COVER_W;
+                    unsigned sum[3] = { 0, 0, 0 }, count = 0, i, j;
+                    if (x1 <= x0) x1 = x0 + 1;
+                    for (j = y0; j < y1; j++)
+                        for (i = x0; i < x1; i++, count++)
+                        {
+                            const unsigned char *p = img + 4 * ((size_t)j * w + i);
+                            sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2];
+                        }
+                    pix[y * COVER_W + x] = RGBA8_MAXALPHA( sum[0] / count, sum[1] / count, sum[2] / count );
+                }
+            }
+            stbi_image_free( img );
+            return pix;
+        }
+    }
+    free( pix );
+    return NULL;
+}
+
+/* a capa da lista; sem ela, uma imagem na pasta do jogo */
+static void menu_find_cover( struct menu_game *g )
+{
+    static const char *const names[] = { "capa.jpg", "capa.png", "cover.jpg", "cover.png", "library_600x900.jpg", "capa.raw" };
+    char path[600], *slash;
+    unsigned i;
+
+    g->pix = NULL;
+    if (g->cover[0] && (g->pix = menu_read_cover( g->cover ))) return;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+    {
+        snprintf( path, sizeof(path), "%s", g->exe );
+        if (!(slash = strrchr( path, '/' ))) return;
+        snprintf( slash + 1, sizeof(path) - (slash + 1 - path), "%s", names[i] );
+        if ((g->pix = menu_read_cover( path ))) return;
+    }
+}
+
 static int menu_load( struct menu_game *games )
 {
     char line[1100];
@@ -218,8 +309,6 @@ static int menu_load( struct menu_game *games )
     {
         struct menu_game *g = &games[n];
         char *field[4] = { line, "", "", "" }, *p;
-        char path[600];
-        FILE *c;
         int k = 1;
 
         line[strcspn( line, "\r\n" )] = 0;
@@ -230,14 +319,7 @@ static int menu_load( struct menu_game *games )
         snprintf( g->exe, sizeof(g->exe), "%s", field[1] );
         snprintf( g->cover, sizeof(g->cover), "%s", field[2] );
         snprintf( g->env, sizeof(g->env), "%s", field[3] );
-        g->pix = NULL;
-        snprintf( path, sizeof(path), "sdmc:%s", g->cover );
-        if (g->cover[0] && (c = fopen( path, "rb" )))
-        {
-            g->pix = malloc( COVER_W * COVER_H * 4 );
-            if (g->pix && fread( g->pix, 4, COVER_W * COVER_H, c ) != COVER_W * COVER_H) { free( g->pix ); g->pix = NULL; }
-            fclose( c );
-        }
+        menu_find_cover( g );
         n++;
     }
     fclose( f );
@@ -544,7 +626,6 @@ static int menu_add( struct menu_game *g )
             }
             else
             {
-                FILE *c;
                 memset( g, 0, sizeof(*g) );
                 slash = strrchr( dir, '/' );
                 snprintf( g->name, sizeof(g->name), "%.63s", slash ? slash + 1 : list[sel].name );
@@ -552,14 +633,7 @@ static int menu_add( struct menu_game *g )
                 if (!g->name[0]) return 0;
                 for (char *p = g->name; *p; p++) if (*p == '|') *p = ' ';
                 snprintf( g->exe, sizeof(g->exe), "%s/%s", dir, list[sel].name );
-                snprintf( path, sizeof(path), "sdmc:%s/capa.raw", dir );
-                if ((c = fopen( path, "rb" )))
-                {
-                    snprintf( g->cover, sizeof(g->cover), "%.240s/capa.raw", dir );
-                    g->pix = malloc( COVER_W * COVER_H * 4 );
-                    if (g->pix && fread( g->pix, 4, COVER_W * COVER_H, c ) != COVER_W * COVER_H) { free( g->pix ); g->pix = NULL; }
-                    fclose( c );
-                }
+                menu_find_cover( g );
                 return 1;
             }
         }
@@ -578,6 +652,49 @@ static int menu_add( struct menu_game *g )
         menu_end( "A: entrar ou escolher   B: voltar   +: cancelar" );
     }
     return 0;
+}
+
+/* aviso: a ultima partida terminou mal (le o registro da execucao anterior) */
+static void menu_last_error(void)
+{
+    static char tail[5][100], error[4][100];
+    char name[64] = "", line[1024];
+    int ntail = 0, nerr = 0, closed = 0, i;
+    FILE *f;
+
+    if (!(f = fopen( "sdmc:" WINE_DIR "/running.txt", "r" ))) return;
+    if (fgets( name, sizeof(name), f )) name[strcspn( name, "\r\n" )] = 0;
+    fclose( f );
+    remove( "sdmc:" WINE_DIR "/running.txt" );
+    if (!(f = fopen( MENU_PREV_LOG, "r" ))) return;
+    while (fgets( line, sizeof(line), f ))
+    {
+        line[strcspn( line, "\r\n" )] = 0;
+        for (i = 0; line[i]; i++) if (line[i] < 32 || line[i] > 126) line[i] = ' ';
+        if (strstr( line, "nro: exit:" )) closed = 1;
+        if (!nerr && (strstr( line, "Unhandled exception" ) || strstr( line, "Unhandled page fault" )))
+            snprintf( error[nerr++], sizeof(error[0]), "%.96s", line );
+        else if (nerr && nerr < 4 && line[0]) snprintf( error[nerr++], sizeof(error[0]), "%.96s", line );
+        if (line[0] && !strstr( line, "trace:" )) snprintf( tail[ntail++ % 5], sizeof(tail[0]), "%.96s", line );
+    }
+    fclose( f );
+    if (!nerr && closed) return;
+
+    while (appletMainLoop())
+    {
+        if (menu_input() & (HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus)) break;
+        menu_begin( "GameNativePC NX2" );
+        menu_center( 140, nerr ? "O jogo deu um erro" : "O app parou de repente", 2, RGBA8_MAXALPHA( 255, 120, 100 ) );
+        menu_center( 204, name, 1, RGBA8_MAXALPHA( 255, 255, 255 ) );
+        if (!nerr) menu_center( 250, "Se voce fechou pelo botao HOME, ignore.", 1, RGBA8_MAXALPHA( 199, 213, 224 ) );
+        menu_text( 48, 320, "Ultimas linhas do registro:", 1, RGBA8_MAXALPHA( 102, 192, 244 ) );
+        if (nerr)
+            for (i = 0; i < nerr; i++) menu_text( 48, 360 + i * 32, error[i], 1, RGBA8_MAXALPHA( 199, 213, 224 ) );
+        else
+            for (i = ntail > 5 ? ntail - 5 : 0; i < ntail; i++)
+                menu_text( 48, 360 + (i - (ntail > 5 ? ntail - 5 : 0)) * 32, tail[i % 5], 1, RGBA8_MAXALPHA( 199, 213, 224 ) );
+        menu_end( "A: continuar" );
+    }
 }
 
 /* Returns the program to run, NULL to leave the app. With no games.txt returns "" (run.txt decides). */
@@ -602,6 +719,7 @@ static char *game_menu(void)
     padConfigureInput( 1, HidNpadStyleSet_NpadStandard );
     padInitializeDefault( &menu_pad );
     if ((f = fopen( "sdmc:" WINE_DIR "/lang.txt", "r" ))) { menu_en = fgetc( f ) == 'e'; fclose( f ); }
+    menu_last_error();
 
     while (appletMainLoop() && !start)
     {
@@ -669,6 +787,7 @@ static char *game_menu(void)
         }
     }
     menu_cfg_apply( &games[sel] );
+    if ((f = fopen( "sdmc:" WINE_DIR "/running.txt", "w" ))) { fprintf( f, "%s\n", games[sel].name ); fclose( f ); }
     for (i = 0; i < n; i++) free( games[i].pix );
     snprintf( chosen, sizeof(chosen), "%s", games[sel].exe );
     fprintf( stderr, "nro: menu -> %s\n", chosen );
