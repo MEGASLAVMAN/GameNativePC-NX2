@@ -8,6 +8,12 @@ Runs PC games (Windows, 64-bit) on Nintendo Switch 2 homebrew, without the Steam
 
 **Status:** experimental. Tested with one game (Dale & Dawson), with no online lobby (it depends on Steam).
 
+### Example
+
+![Dale & Dawson - Switch 2](docs/dale-fps.jpg)
+
+Dale & Dawson running on Switch 2, with the FPS, GPU and memory counter at the top (main menu of the game). The game belongs to its developer and is not included.
+
 ### What this project adds
 
 - Game library screen with cover art (`horizon/src/nro_menu.h`).
@@ -51,6 +57,12 @@ Unofficial project, not affiliated with GameNative, Valve/Steam or Nintendo.
 Roda jogos de PC (Windows, 64 bits) no Nintendo Switch 2 com homebrew, sem o cliente da Steam. Autor: MEGASLAVMAN.
 
 **Estado:** experimental. Testado com um jogo (Dale & Dawson), sem lobby online (depende da Steam).
+
+### Exemplo
+
+![Dale & Dawson - Switch 2](docs/dale-fps.jpg)
+
+Dale & Dawson rodando no Switch 2, com o contador de FPS, GPU e memória no topo (menu principal do jogo). O jogo pertence ao seu desenvolvedor e não acompanha o projeto.
 
 ### O que este projeto acrescenta
 
