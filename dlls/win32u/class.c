@@ -88,7 +88,7 @@ static struct list class_list = LIST_INIT( class_list );
 HINSTANCE user32_module = 0;
 
 #ifdef __horizon__
-/* Steam NX2: each program has its own user32, builtin procs and classes */
+/* GameNativePC NX2: each program has its own user32, builtin procs and classes */
 #define HZ_SLOTS 64
 extern int horizon_child_slot(void);
 extern void gdi_child_init(void);

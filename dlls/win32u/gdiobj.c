@@ -1030,7 +1030,7 @@ BOOL WINAPI NtGdiSetColorAdjustment( HDC hdc, const COLORADJUSTMENT *ca )
 }
 
 #ifdef __horizon__
-/* Steam NX2: a child program's PEB needs the handle table too */
+/* GameNativePC NX2: a child program's PEB needs the handle table too */
 void gdi_child_init(void)
 {
     NtCurrentTeb()->Peb->GdiSharedHandleTable = gdi_shared;

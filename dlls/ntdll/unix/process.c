@@ -784,7 +784,7 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
     obj_handle_t *handles, *jobs;
 
 #ifdef __horizon__
-    /* Steam NX2: the program that asks stays alive. HZ_CHAIN=1 in env.txt brings back the old
+    /* GameNativePC NX2: the program that asks stays alive. HZ_CHAIN=1 in env.txt brings back the old
      * behaviour, where a launcher and its game take turns. */
     if (getenv( "HZ_CHAIN" ) && horizon_chain_params( params ))
         return horizon_chain_result( process_handle_ptr, thread_handle_ptr, ps_attr );

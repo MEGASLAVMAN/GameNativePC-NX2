@@ -2057,7 +2057,7 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_user_stack"),
 #ifdef __horizon__
 int horizon_child_trace;
 
-/* Steam NX2 E2c2b: the child's first thread goes into user mode, on its own kernel stack */
+/* GameNativePC NX2 E2c2b: the child's first thread goes into user mode, on its own kernel stack */
 void DECLSPEC_NORETURN horizon_child_start_user( void *entry, void *arg )
 {
     struct ntdll_thread_data *thread_data = ntdll_get_thread_data();

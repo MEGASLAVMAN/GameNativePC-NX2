@@ -107,7 +107,7 @@ timeout_t server_start_time = 0;  /* time of server startup */
 sigset_t server_block_set;  /* signals to block during server calls */
 static int fd_socket = -1;  /* socket to exchange file descriptors with the server */
 #ifdef __horizon__
-/* Steam NX2: the handle tables are per process. Until the child has caches of its own, its
+/* GameNativePC NX2: the handle tables are per process. Until the child has caches of its own, its
  * threads do not use the parent's, and they exchange descriptors on the child's socket. */
 /* one slot per child program, found by its PEB */
 #define HZ_MAX_CHILDREN 64
@@ -1676,7 +1676,7 @@ static int init_thread_pipe(void)
 
 
 #ifdef __horizon__
-/* Steam NX2 E1: a second program as a thread. It has its own server socket and no TEB yet, so it
+/* GameNativePC NX2 E1: a second program as a thread. It has its own server socket and no TEB yet, so it
  * talks to the server by hand: first thread, init done, exit 42. */
 extern int hz_thread_attach(void);
 extern void hz_thread_detach(void);
@@ -1738,7 +1738,7 @@ struct horizon_child
     TEB *teb;
 };
 
-/* Steam NX2 E2c1: the child's thread has its own TEB (with the child's PEB), so it talks to the
+/* GameNativePC NX2 E2c1: the child's thread has its own TEB (with the child's PEB), so it talks to the
  * server with the normal calls. It still runs no Windows code. */
 static void *horizon_child_main( void *arg )
 {

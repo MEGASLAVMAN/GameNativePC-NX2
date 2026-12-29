@@ -2419,7 +2419,7 @@ static void load_ntdll(void)
 #ifdef __horizon__
 void *horizon_child_funcs[11];
 
-/* Steam NX2 E2a: a second ntdll for a child program. Only mapped: load_ntdll_functions would point
+/* GameNativePC NX2 E2a: a second ntdll for a child program. Only mapped: load_ntdll_functions would point
  * the whole process at it. Runs on the parent's thread, which has a TEB. */
 NTSTATUS horizon_load_child_ntdll( void **module )
 {
@@ -2490,7 +2490,7 @@ NTSTATUS horizon_load_child_ntdll( void **module )
 
 
 #ifdef __horizon__
-/* Steam NX2 E2b: the child's own PEB, image of its program and process parameters.
+/* GameNativePC NX2 E2b: the child's own PEB, image of its program and process parameters.
  * Runs on the parent's thread, which has a TEB. 64-bit programs only for now. */
 static void horizon_child_probe_impl( void *image, const char *quando )
 {
