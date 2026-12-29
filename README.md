@@ -20,9 +20,8 @@ Updated on 2026-12-29.
 
 | Game | Type | Status |
 |---|---|---|
-| Dale & Dawson | 64-bit | Runs. 60 FPS in the main menu, with drops in some screen transitions. Controls still being improved. No online lobby. |
+| Dale & Dawson | 64-bit | Opens and shows its main menu at 60 FPS, but **cannot be played yet**: it needs Steam. |
 | Venba (GOG) | 32-bit | Reaches the main menu at 60 FPS, **without sound** for now. Gameplay still being tested. |
-| Dragon Ball FighterZ | Easy Anti-Cheat | Did not start (tried before 32-bit support). The project does not bypass anti-cheat. |
 
 Notes for Venba: it needs the 32-bit Wine files (not in the published release yet), `UnityCrashHandler32.exe` renamed so it does not start, and audio turned off for this game.
 
@@ -86,9 +85,8 @@ Atualizado em 29/12/2026.
 
 | Jogo | Tipo | Como está |
 |---|---|---|
-| Dale & Dawson | 64 bits | Roda. 60 FPS no menu principal, com quedas em algumas trocas de tela. Controles ainda em ajuste. Sem lobby online. |
+| Dale & Dawson | 64 bits | Abre e mostra o menu principal a 60 FPS, mas **ainda não dá para jogar**: precisa da Steam. |
 | Venba (GOG) | 32 bits | Chega ao menu principal a 60 FPS, **sem som** por enquanto. A partida ainda está em teste. |
-| Dragon Ball FighterZ | Easy Anti-Cheat | Não abriu (testado antes do suporte a 32 bits). O projeto não contorna anticheat. |
 
 Notas do Venba: precisa dos arquivos de 32 bits do Wine (ainda não estão no release publicado), do `UnityCrashHandler32.exe` renomeado para não abrir e do som desligado nesse jogo.
 
