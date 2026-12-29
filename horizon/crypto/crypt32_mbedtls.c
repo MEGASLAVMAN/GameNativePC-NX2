@@ -1334,9 +1334,9 @@ static void import_certs_from_path( const char *path, BOOL allow_dir )
 
 /* The bundle the frontend keeps on the SD, then the Unix locations. First non-empty wins, like unixlib.c. */
 static const char * const CRYPT_knownLocations[] = {
- "/SteamNX2/wine/cacert.pem",
- "/SteamNX2/wine/steam/cacert.pem",
- "/SteamNX2/cacert.pem",
+ "/GameNativePC-NX2/wine/cacert.pem",
+ "/GameNativePC-NX2/wine/steam/cacert.pem",
+ "/GameNativePC-NX2/cacert.pem",
  "/etc/ssl/certs/ca-certificates.crt",
  "/etc/ssl/certs",
  "/etc/pki/tls/certs/ca-bundle.crt",
@@ -1353,7 +1353,7 @@ static void load_root_certs(void)
     if ((additional_dir = getenv( "WINE_ADDITIONAL_CERTS_DIR" )))
         import_certs_from_path( additional_dir, TRUE );
 
-    if (list_empty(&root_cert_list)) ERR( "no root certificates found (sdmc:/SteamNX2/cacert.pem)\n" );
+    if (list_empty(&root_cert_list)) ERR( "no root certificates found (sdmc:/GameNativePC-NX2/cacert.pem)\n" );
 }
 
 static NTSTATUS enum_root_certs( void *args )

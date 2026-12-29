@@ -1,4 +1,4 @@
-/* Achievement sound: sdmc:/SteamNX2/overlay/achievement.wav (16-bit PCM, 48 kHz, mono or stereo, up to 3 s).
+/* Achievement sound: sdmc:/GameNativePC-NX2/overlay/achievement.wav (16-bit PCM, 48 kHz, mono or stereo, up to 3 s).
  * Mixed in horizon_audio.c, so the game gets no extra audio stream or thread. No libnx here, chime_test.c runs on
  * the PC. */
 #include <stdint.h>
@@ -87,7 +87,7 @@ static void chime_mix( int32_t *acc, unsigned int frames )
 
 static int is_chime_path( const char *path )
 {
-    static const char name[] = "/SteamNX2/overlay/achievement.wav";
+    static const char name[] = "/GameNativePC-NX2/overlay/achievement.wav";
     size_t len = strlen( path );
     return len >= sizeof(name) - 1 && !strcmp( path + len - (sizeof(name) - 1), name );
 }

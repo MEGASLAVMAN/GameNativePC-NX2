@@ -9,7 +9,7 @@
 #include "../src/horizon_ident.c"
 #include <assert.h>
 
-#define G "/SteamNX2/library/10/common/Jogo"
+#define G "/GameNativePC-NX2/library/10/common/Jogo"
 static struct _reent R, *r = &R;
 static const char *sd;
 static const devoptab_t *cur;
@@ -157,8 +157,8 @@ static void overlay(void)
     int i, n;
 
     assert( is( G "/game.exe", "MZgame" ) && is( "sdmc:" G "/DATA/a.TXT", "aaa" ) && is( G "/Data/Ação.txt", "utf8" ) && is( G "/empty.txt", "" ) );
-    assert( is( "/SteamNX2/library/10/./common//Jogo/Data/../game.exe", "MZgame" ) );
-    assert( !exists( G "/nada" ) && r->_errno == ENOENT && !exists( G "/game.exe/x" ) && !exists( "/SteamNX2/library/10/common/Jogo2/game.exe" ) );
+    assert( is( "/GameNativePC-NX2/library/10/./common//Jogo/Data/../game.exe", "MZgame" ) );
+    assert( !exists( G "/nada" ) && r->_errno == ENOENT && !exists( G "/game.exe/x" ) && !exists( "/GameNativePC-NX2/library/10/common/Jogo2/game.exe" ) );
     n = slurp( G "/Data/big.pak", b, 9 << 20 );
     assert( n == 5000001 );
     for (i = 0; i < n; i++) assert( (unsigned char)b[i] == big_at( i ) );
@@ -222,14 +222,14 @@ static void overlay(void)
     puts( "ok  deletes and renames" );
 
     assert( !cur->chdir_r( r, G "/vazia" ) && is( "../game.exe", "MZgame" ) && is( "s/save.dat", "save" ) );
-    assert( !cur->chdir_r( r, "/SteamNX2" ) );
-    h = xopen( "/SteamNX2/other.txt", O_WRONLY | O_CREAT );
+    assert( !cur->chdir_r( r, "/GameNativePC-NX2" ) );
+    h = xopen( "/GameNativePC-NX2/other.txt", O_WRONLY | O_CREAT );
     assert( h.fs && cur->write_r( r, h.fs, "k", 1 ) == 1 );
-    h2 = xopen( "/SteamNX2/other.txt", O_RDONLY );
+    h2 = xopen( "/GameNativePC-NX2/other.txt", O_RDONLY );
     assert( h2.fs );
     xclose( h2 );
     xclose( h );
-    assert( is( "/SteamNX2/other.txt", "k" ) );
+    assert( is( "/GameNativePC-NX2/other.txt", "k" ) );
     puts( "ok  relative paths, and the rest of the SD as before" );
     free( b );
 }

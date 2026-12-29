@@ -19,10 +19,10 @@ static unsigned int chain_wait_ms( const long long *timeout )
     return *timeout < -CHAIN_WAIT_MS * 10000ll ? CHAIN_WAIT_MS : 0;
 }
 
-/* length of "/SteamNX2/library/<appid>/common/<game>/" in path, 0 if absent */
+/* length of "/GameNativePC-NX2/library/<appid>/common/<game>/" in path, 0 if absent */
 static size_t game_folder( const char *path )
 {
-    static const char lib[] = "/SteamNX2/library/";
+    static const char lib[] = "/GameNativePC-NX2/library/";
     const char *p = path + sizeof(lib) - 1;
 
     if (strncasecmp( path, lib, sizeof(lib) - 1 ) || !isdigit( (unsigned char)*p )) return 0;
@@ -62,7 +62,7 @@ static const char *command_args( const char *cmd )
 #include <sys/stat.h>
 #include <switch.h>
 
-#define WINE_DIR "sdmc:/SteamNX2/wine"
+#define WINE_DIR "sdmc:/GameNativePC-NX2/wine"
 
 static char *launch_env;             /* launch.env's text: the next program needs it all, the token too */
 static char return_path[512], self_path[512], program_path[600];
@@ -105,7 +105,7 @@ static void chain_exit(void)
 /* call once, before Wine starts: the exit handler it registers needs the SD still there */
 void horizon_chain_init( const char *self, const char *program )
 {
-    snprintf( self_path, sizeof(self_path), "%s", self && *self ? self : "sdmc:/SteamNX2/wine/wine.nro" );
+    snprintf( self_path, sizeof(self_path), "%s", self && *self ? self : "sdmc:/GameNativePC-NX2/wine/wine.nro" );
     snprintf( program_path, sizeof(program_path), "%s", program );
     atexit( chain_exit );
 }

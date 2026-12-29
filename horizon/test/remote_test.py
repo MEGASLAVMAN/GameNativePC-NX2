@@ -81,12 +81,12 @@ def main():
         exe = os.path.join(t, "remote_test")
         subprocess.run(["gcc", "-g", "-O1", "-Wall", "-Wno-unused-parameter", "-Wno-format-truncation", *sys.argv[1:], "-I", here, "-o", exe,
                         os.path.join(here, "remote_test.c"), "-lpthread"], check=True)
-        os.makedirs(os.path.join(t, "sd/SteamNX2/library/10"))
+        os.makedirs(os.path.join(t, "sd/GameNativePC-NX2/library/10"))
         pc = PC()
 
         def run(step, act=None, port=None):
             p = subprocess.Popen([exe, str(step)], env={**os.environ, "SD": t + "/sd", "SG_REMOTE": f"127.0.0.1:{port or pc.port}", "SG_REMOTE_APPID": "10",
-                                 "SG_REMOTE_DIR": "/SteamNX2/library/10/common/Jogo"}, stdout=subprocess.PIPE, text=True)
+                                 "SG_REMOTE_DIR": "/GameNativePC-NX2/library/10/common/Jogo"}, stdout=subprocess.PIPE, text=True)
             for line in p.stdout:
                 if line.startswith("ok"):
                     print(line, end="", flush=True)

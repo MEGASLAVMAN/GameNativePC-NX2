@@ -738,7 +738,7 @@ BOOLEAN KeAddSystemServiceTable( ULONG_PTR *funcs, ULONG_PTR *counters, ULONG li
 }
 
 #ifdef __horizon__
-/* 0.0.30: the last system calls of each thread, and who has stopped, in sdmc:/SteamNX2/travas.txt */
+/* 0.0.30: the last system calls of each thread, and who has stopped, in sdmc:/GameNativePC-NX2/travas.txt */
 #include <pthread.h>
 #define HZW_SLOTS 1024
 #define HZW_RING 8
@@ -766,7 +766,7 @@ static void *hzw_main( void *arg )
         FILE *f;
 
         sleep( 2 );
-        if (!(f = fopen( "sdmc:/SteamNX2/travas.txt", round == 1 ? "w" : "a" ))) continue;
+        if (!(f = fopen( "sdmc:/GameNativePC-NX2/travas.txt", round == 1 ? "w" : "a" ))) continue;
         fprintf( f, "=== volta %d (%d s)\n", round, round * 2 );
         for (i = 0; i < HZW_SLOTS; i++)
         {

@@ -3703,7 +3703,7 @@ static IMAGE_BASE_RELOCATION *process_relocation_block( char *page, IMAGE_BASE_R
  */
 #ifdef __horizon__
 /* Nothing maps below 0x8000000 on Horizon, so an i386 .exe without relocations can't sit at its base.
- * relocgen rebuilds them into /SteamNX2/relocs/<TimeDateStamp>-<SizeOfImage>.sgreloc, the game files stay
+ * relocgen rebuilds them into /GameNativePC-NX2/relocs/<TimeDateStamp>-<SizeOfImage>.sgreloc, the game files stay
  * untouched:
  * "SGRL", UINT32 TimeDateStamp, SizeOfImage, ImageBase, size of the blocks; then .reloc blocks. */
 static void horizon_sidecar_relocs( char *ptr, IMAGE_NT_HEADERS32 *nt, SIZE_T total_size )
@@ -3715,7 +3715,7 @@ static void horizon_sidecar_relocs( char *ptr, IMAGE_NT_HEADERS32 *nt, SIZE_T to
     unsigned int count = 0;
     int fd;
 
-    snprintf( path, sizeof(path), "/SteamNX2/relocs/%08x-%08x.sgreloc",
+    snprintf( path, sizeof(path), "/GameNativePC-NX2/relocs/%08x-%08x.sgreloc",
               (unsigned int)nt->FileHeader.TimeDateStamp, (unsigned int)nt->OptionalHeader.SizeOfImage );
     if ((fd = open( path, O_RDONLY )) == -1)
     {

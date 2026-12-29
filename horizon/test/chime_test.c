@@ -45,9 +45,9 @@ int main( int argc, char **argv )
     CHECK( total >= chime_frames && total < chime_frames + 480 && sum > 100000 );
     CHECK( chime_start() == 1 );                      /* the next achievement */
 
-    CHECK( is_chime_path( "/SteamNX2/overlay/achievement.wav" ) );
-    CHECK( is_chime_path( "sdmc:/wine/dosdevices/z:/SteamNX2/overlay/achievement.wav" ) );
-    CHECK( !is_chime_path( "/game/achievement.wav" ) && !is_chime_path( "" ) && !is_chime_path( "/SteamNX2/overlay/achievement.wav2" ) );
+    CHECK( is_chime_path( "/GameNativePC-NX2/overlay/achievement.wav" ) );
+    CHECK( is_chime_path( "sdmc:/wine/dosdevices/z:/GameNativePC-NX2/overlay/achievement.wav" ) );
+    CHECK( !is_chime_path( "/game/achievement.wav" ) && !is_chime_path( "" ) && !is_chime_path( "/GameNativePC-NX2/overlay/achievement.wav2" ) );
 
     f = fopen( argv[1], "rb" );
     n = fread( file, 1, sizeof(file), f );

@@ -4,20 +4,20 @@
 #include "../src/horizon_chain.c"
 #undef NDEBUG
 #include <assert.h>
-#define G "/SteamNX2/library/1236780/common/AKIBA'S TRIP Hellbound & Debriefed/"
+#define G "/GameNativePC-NX2/library/1236780/common/AKIBA'S TRIP Hellbound & Debriefed/"
 int main(void)
 {
     assert( !chain_refusal( G "AkibaHD.exe", G "Launcher.exe" ) );
     assert( !chain_refusal( G "Launcher.exe", G "AkibaHD.exe" ) );
-    assert( !chain_refusal( G "bin/x64/launcher.exe", "/SteamNX2/Library/1236780/common/akiba's trip hellbound & debriefed/Game.EXE" ) );
+    assert( !chain_refusal( G "bin/x64/launcher.exe", "/GameNativePC-NX2/Library/1236780/common/akiba's trip hellbound & debriefed/Game.EXE" ) );
     assert( chain_refusal( G "AkibaHD.exe", G "UnityCrashHandler64.exe" ) );
     assert( chain_refusal( G "AkibaHD.exe", G "x/CrashReportClient.exe" ) );
     assert( chain_refusal( G "AkibaHD.exe", G "../Other/a.exe" ) );
     assert( chain_refusal( G "AkibaHD.exe", G "a/../../b.exe" ) );
     assert( chain_refusal( G "AkibaHD.exe", G "read.txt" ) );
-    assert( chain_refusal( G "AkibaHD.exe", "/SteamNX2/library/99/common/B/b.exe" ) );
-    assert( chain_refusal( G "AkibaHD.exe", "/SteamNX2/prefix/drive_c/windows/explorer.exe" ) );
-    assert( chain_refusal( "/SteamNX2/wine/wintest.exe", "/SteamNX2/wine/hello.exe" ) );
+    assert( chain_refusal( G "AkibaHD.exe", "/GameNativePC-NX2/library/99/common/B/b.exe" ) );
+    assert( chain_refusal( G "AkibaHD.exe", "/GameNativePC-NX2/prefix/drive_c/windows/explorer.exe" ) );
+    assert( chain_refusal( "/GameNativePC-NX2/wine/wintest.exe", "/GameNativePC-NX2/wine/hello.exe" ) );
     assert( chain_refusal( G "a.exe", "" ) );
     assert( !strcmp( command_args( "\"Z:\\a b\\AkibaHD.exe\" -s \"x y\"" ), "-s \"x y\"" ) );
     assert( !strcmp( command_args( "AkibaHD.exe  -s" ), "-s" ) );

@@ -53,7 +53,7 @@ stage_tools() {
 }
 
 # --prefix is the SD tree, LIBDIR/DATADIR must point at it
-stage_configure() { log "configure (aarch64-none-elf, __horizon__)"; configure_into obj configure --without-mingw --prefix=/SteamNX2/wine; }
+stage_configure() { log "configure (aarch64-none-elf, __horizon__)"; configure_into obj configure --without-mingw --prefix=/GameNativePC-NX2/wine; }
 # Own build dir so the unix objects stay untouched. Needs the steamgrator-switch-pe image.
 # PEOBJ=pe-wow PEARCHS=i386,arm64ec,aarch64 adds the 32-bit (WoW64) DLLs in a separate tree.
 PEOBJ=${PEOBJ:-pe-obj}
@@ -312,12 +312,12 @@ stage_sd() {
     log "sd tree"
     local o=$OUT/$PEOBJ sd=$OUT/sd fex=$ROOT/build/fex-arm64ec/Bin/libarm64ecfex.dll t
     local fexwow=$ROOT/build/fex-wow64/Bin/libwow64fex.dll
-    local pe=$sd/SteamNX2/wine/lib/wine/aarch64-windows share=$sd/SteamNX2/wine/share/wine
-    local pe32=$sd/SteamNX2/wine/lib/wine/i386-windows
+    local pe=$sd/GameNativePC-NX2/wine/lib/wine/aarch64-windows share=$sd/GameNativePC-NX2/wine/share/wine
+    local pe32=$sd/GameNativePC-NX2/wine/lib/wine/i386-windows
     [ -f "$OUT/nro/wine.nro" ] || { echo "run stage nro first"; return 1; }
     make -C "$o" loader/wine.inf >>"$LOGS/pe-$PEOBJ.log" 2>&1 || { echo "loader/wine.inf failed (log: $LOGS/pe.log)"; return 1; }
-    rm -rf "$sd" && mkdir -p "$pe" "$share/nls" "$sd/SteamNX2/relocs"
-    cp "$OUT/nro/wine.nro" "$sd/SteamNX2/wine/"
+    rm -rf "$sd" && mkdir -p "$pe" "$share/nls" "$sd/GameNativePC-NX2/relocs"
+    cp "$OUT/nro/wine.nro" "$sd/GameNativePC-NX2/wine/"
     for t in $(cd "$o" && grep -oE '^[a-z]+/[^ :/]+/aarch64-windows/[^ :]+\.(dll|exe|drv|sys|ocx|acm|cpl|tlb|ax|msstyles|com)' Makefile | sort -u); do
         [ -f "$o/$t" ] && cp "$o/$t" "$pe/"
     done
@@ -335,22 +335,22 @@ stage_sd() {
     cp "$o/loader/wine.inf" "$share/" && cp "$WSRC"/nls/*.nls "$share/nls/"
     # Wine's prebuilt fonts, FreeType loads them for GDI text
     mkdir -p "$share/fonts" && cp "$WSRC"/fonts/*.ttf "$share/fonts/"
-    cp "$OUT/pe/hello.exe" "$sd/SteamNX2/wine/"
-    [ -f "$OUT/pe/hello32.exe" ] && cp "$OUT/pe/hello32.exe" "$sd/SteamNX2/wine/"
-    [ -f "$OUT/pe/wintest32.exe" ] && cp "$OUT/pe/wintest32.exe" "$sd/SteamNX2/wine/"
-    [ -f "$OUT/pe/wintest.exe" ] && cp "$OUT/pe/wintest.exe" "$sd/SteamNX2/wine/"
+    cp "$OUT/pe/hello.exe" "$sd/GameNativePC-NX2/wine/"
+    [ -f "$OUT/pe/hello32.exe" ] && cp "$OUT/pe/hello32.exe" "$sd/GameNativePC-NX2/wine/"
+    [ -f "$OUT/pe/wintest32.exe" ] && cp "$OUT/pe/wintest32.exe" "$sd/GameNativePC-NX2/wine/"
+    [ -f "$OUT/pe/wintest.exe" ] && cp "$OUT/pe/wintest.exe" "$sd/GameNativePC-NX2/wine/"
     # load_arm64ec_module uses the full system32 path, with no builtin fallback, so FEX must be in the prefix too
-    mkdir -p "$sd/SteamNX2/prefix/drive_c/windows/system32"
-    [ -f "$pe/libarm64ecfex.dll" ] && cp "$pe/libarm64ecfex.dll" "$sd/SteamNX2/prefix/drive_c/windows/system32/"
+    mkdir -p "$sd/GameNativePC-NX2/prefix/drive_c/windows/system32"
+    [ -f "$pe/libarm64ecfex.dll" ] && cp "$pe/libarm64ecfex.dll" "$sd/GameNativePC-NX2/prefix/drive_c/windows/system32/"
     # init_registry only makes syswow64 along with a new drive_c/windows, and this tree already has one
-    [ -d "$pe32" ] && mkdir -p "$sd/SteamNX2/prefix/drive_c/windows/syswow64"
+    [ -d "$pe32" ] && mkdir -p "$sd/GameNativePC-NX2/prefix/drive_c/windows/syswow64"
     # 32-bit DXVK for WoW64 games, d3d9=n needs it in syswow64
     if [ -d "$pe32" ] && [ -d "$ROOT/build/dxvk-i386/install/i386-windows" ]; then
-        cp "$ROOT"/build/dxvk-i386/install/i386-windows/*.dll "$sd/SteamNX2/prefix/drive_c/windows/syswow64/"
+        cp "$ROOT"/build/dxvk-i386/install/i386-windows/*.dll "$sd/GameNativePC-NX2/prefix/drive_c/windows/syswow64/"
     fi
     # loaded by full path too, so no builtin fallback
     for t in libwow64fex.dll wow64.dll wow64win.dll; do
-        [ -d "$pe32" ] && [ -f "$pe/$t" ] && cp "$pe/$t" "$sd/SteamNX2/prefix/drive_c/windows/system32/"
+        [ -d "$pe32" ] && [ -f "$pe/$t" ] && cp "$pe/$t" "$sd/GameNativePC-NX2/prefix/drive_c/windows/system32/"
     done
     echo "sd: $(find "$sd" -type f | wc -l) files, $(du -sh "$sd" | cut -f1) in $sd"
 }
@@ -476,7 +476,7 @@ stage_nro() {
         "$DEVKITPRO"/portlibs/switch/lib/libpng16.a "$DEVKITPRO"/portlibs/switch/lib/libbz2.a "$DEVKITPRO"/portlibs/switch/lib/libz.a         "$DEVKITPRO"/portlibs/switch/lib/libmbedtls.a "$DEVKITPRO"/portlibs/switch/lib/libmbedx509.a "$DEVKITPRO"/portlibs/switch/lib/libmbedcrypto.a -Wl,--end-group \
         -L"$DEVKITPRO/portlibs/switch2/lib" -L"$DEVKITPRO/libounce/lib" "$d/libouncevk_hz.a" -lstdc++ "$d/kaihen-jit.o" "$d/ounce_malloc.o" -lounce -lm \
         >"$LOGS/nro.log" 2>&1 || { grep -E 'undefined reference|multiple definition|error' "$LOGS/nro.log" | sort -u | head -40; return 1; }
-    nacptool --create "GameNativePC NX2" MEGASLAVMAN 0.0.48 "$d/wine.nacp" >>"$LOGS/nro.log" 2>&1 &&
+    nacptool --create "GameNativePC NX2" MEGASLAVMAN 0.0.49 "$d/wine.nacp" >>"$LOGS/nro.log" 2>&1 &&
         elf2nro "$d/wine.elf" "$d/wine.nro" --nacp="$d/wine.nacp" $([ -f "$ROOT/icon.jpg" ] && echo --icon="$ROOT/icon.jpg") >>"$LOGS/nro.log" 2>&1 ||
         { tail -20 "$LOGS/nro.log"; return 1; }
     echo "nro: $d/wine.nro ($(stat -c %s "$d/wine.nro") bytes)"

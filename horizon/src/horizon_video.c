@@ -730,8 +730,8 @@ void horizon_video_splash_start(void)
     if (!title || (off && off[0] == '0')) return;  /* only games started by the app */
     pthread_mutex_lock( &lock );
     if (!state && !vulkan_owner &&
-        (splash = horizon_splash_create( title, getenv( "SG_SPLASH_NAME" ), "sdmc:/SteamNX2/wine/splash.bin",
-                                         "sdmc:/SteamNX2/overlay/font%d.ttf" )))
+        (splash = horizon_splash_create( title, getenv( "SG_SPLASH_NAME" ), "sdmc:/GameNativePC-NX2/wine/splash.bin",
+                                         "sdmc:/GameNativePC-NX2/overlay/font%d.ttf" )))
     {
         splash_t0 = armGetSystemTick();
         if (vk_open( nwindowGetDefault() ))

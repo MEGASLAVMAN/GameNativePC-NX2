@@ -1,5 +1,5 @@
 /* GameNativePC NX2: tela de escolha do jogo, antes de o motor iniciar.
- * sdmc:/SteamNX2/wine/games.txt, uma linha por jogo: Nome|programa|capa|env (capa e env opcionais).
+ * sdmc:/GameNativePC-NX2/wine/games.txt, uma linha por jogo: Nome|programa|capa|env (capa e env opcionais).
  * A capa e RGBA cru de 300x450. Autor: MEGASLAVMAN. */
 #include <dirent.h>
 #include <strings.h>
@@ -7,7 +7,7 @@
 #define COVER_W 300
 #define COVER_H 450
 #ifndef MENU_PREV_LOG
-#define MENU_PREV_LOG "sdmc:/SteamNX2/wine.prev.log"
+#define MENU_PREV_LOG "sdmc:/GameNativePC-NX2/wine.prev.log"
 #endif
 /* capas JPG/PNG (stb_image, dominio publico) */
 #define STB_IMAGE_IMPLEMENTATION
@@ -597,8 +597,13 @@ static int menu_list_dir( const char *dir, struct menu_entry *list )
 static int menu_add( struct menu_game *g )
 {
     static struct menu_entry list[BROWSE_MAX];
-    char dir[512] = "/switch/wine/drive_c", path[800];
-    int n = menu_list_dir( dir, list ), sel = 0;
+    char dir[512] = "/GameNativePC-NX2/games", path[800];
+    struct stat st;
+    int n, sel = 0;
+
+    /* sem a pasta padrao no cartao, comeca na do Wine */
+    if (stat( "sdmc:/GameNativePC-NX2/games", &st )) strcpy( dir, "/switch/wine/drive_c" );
+    n = menu_list_dir( dir, list );
 
     while (appletMainLoop())
     {

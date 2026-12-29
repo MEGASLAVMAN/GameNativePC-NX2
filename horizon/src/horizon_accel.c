@@ -9,7 +9,7 @@
 
 void horizon_audio_load_chime(void);
 
-#define PRESET_FILE "sdmc:/SteamNX2/wine/fex-preset.txt"
+#define PRESET_FILE "sdmc:/GameNativePC-NX2/wine/fex-preset.txt"
 
 enum { ACCEL_SAFE, ACCEL_FAST, ACCEL_FASTEST, ACCEL_COUNT };
 static const char *const preset_names[ACCEL_COUNT] = { "safe", "fast", "fastest" };

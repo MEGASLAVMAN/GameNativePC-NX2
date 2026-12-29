@@ -1,8 +1,8 @@
 /* Entry of the Wine NRO. Every unixlib is linked in and found by basename (hz_dl_register).
  * 
- *   wine.nro [program.exe args...]   default: first line of /SteamNX2/wine/run.txt, else hello.exe
+ *   wine.nro [program.exe args...]   default: first line of /GameNativePC-NX2/wine/run.txt, else hello.exe
  * 
- * stdout/stderr go to sdmc:/SteamNX2/wine.log. Build without -include horizon.h. */
+ * stdout/stderr go to sdmc:/GameNativePC-NX2/wine.log. Build without -include horizon.h. */
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -134,7 +134,7 @@ static const hz_dl_sym libfreetype_syms[] =
     { NULL, NULL }
 };
 
-#define WINE_DIR "/SteamNX2/wine"
+#define WINE_DIR "/GameNativePC-NX2/wine"
 
 /* horizon_chain.c: a launcher and its game, one after the other */
 extern void horizon_chain_launch_env( const char *line );
@@ -240,10 +240,10 @@ static void seed_steam( const char *prefix )
     if (size <= 0) fputs( "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\n\n#arch=win64\n", f );
     fprintf( f, "\n[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1797183057\n"
                 "\"ActiveUser\"=dword:00000001\n\"pid\"=dword:00000020\n"
-                "\"SteamClientDll\"=\"Z:\\\\SteamNX2\\\\wine\\\\steam\\\\steamclient.dll\"\n"
-                "\"SteamClientDll64\"=\"Z:\\\\SteamNX2\\\\wine\\\\steam\\\\steamclient64.dll\"\n" );
+                "\"SteamClientDll\"=\"Z:\\\\GameNativePC-NX2\\\\wine\\\\steam\\\\steamclient.dll\"\n"
+                "\"SteamClientDll64\"=\"Z:\\\\GameNativePC-NX2\\\\wine\\\\steam\\\\steamclient64.dll\"\n" );
     fclose( f );
-    fprintf( stderr, "nro: steam: app %s, client Z:\\SteamNX2\\wine\\steam\\steamclient64.dll, proxy %s\n",
+    fprintf( stderr, "nro: steam: app %s, client Z:\\GameNativePC-NX2\\wine\\steam\\steamclient64.dll, proxy %s\n",
              getenv( "SteamAppId" ), getenv( "STEAMGRATOR_PROXY" ) ? getenv( "STEAMGRATOR_PROXY" ) : "(none)" );
 }
 
@@ -264,12 +264,12 @@ static void make_reloc_sidecar( const char *program )
     if (program[0] != '/') return;
     snprintf( exe, sizeof(exe), "sdmc:%s", program );
     if (relocgen_sidecar_name( exe, name, sizeof(name) ) != 1) return;   /* has relocations, or not a PE */
-    snprintf( out, sizeof(out), "sdmc:/SteamNX2/relocs/%s", name );
+    snprintf( out, sizeof(out), "sdmc:/GameNativePC-NX2/relocs/%s", name );
     if (!stat( out, &st )) return;
-    mkdir( "sdmc:/SteamNX2/relocs", 0777 );
+    mkdir( "sdmc:/GameNativePC-NX2/relocs", 0777 );
     fprintf( stderr, "nro: relocgen: %s has no relocations; making %s\n", program, name );
     t0 = armGetSystemTick();
-    rc = relocgen_sidecar( exe, "sdmc:/SteamNX2/relocs", err, sizeof(err) );
+    rc = relocgen_sidecar( exe, "sdmc:/GameNativePC-NX2/relocs", err, sizeof(err) );
     fprintf( stderr, "nro: relocgen: rc %d, %lu relocations, %lu ms, peak %lu KB%s%s\n", rc,
              (unsigned long)relocgen_last_count(), (unsigned long)(armTicksToNs( armGetSystemTick() - t0 ) / 1000000),
              (unsigned long)(relocgen_peak_bytes() >> 10), rc < 0 ? ": " : "", rc < 0 ? err : "" );
@@ -397,7 +397,7 @@ static void probe_low_memory(void)
     }
 }
 
-/* sdmc:/SteamNX2/wine/env.txt, one KEY=VALUE per line, '#' comments.
+/* sdmc:/GameNativePC-NX2/wine/env.txt, one KEY=VALUE per line, '#' comments.
  * Loaded before the defaults below, which never overwrite. */
 static void load_env_file(void)
 {
@@ -1996,9 +1996,9 @@ int main( int argc, char *argv[] )
 
     /* open once only: Horizon refuses a second write handle on the same file */
     /* keep the previous run's log, it may have a crash */
-    remove( "sdmc:/SteamNX2/wine.prev.log" );
-    rename( "sdmc:/SteamNX2/wine.log", "sdmc:/SteamNX2/wine.prev.log" );
-    int log = open( "sdmc:/SteamNX2/wine.log", O_WRONLY | O_CREAT | O_TRUNC, 0644 );
+    remove( "sdmc:/GameNativePC-NX2/wine.prev.log" );
+    rename( "sdmc:/GameNativePC-NX2/wine.log", "sdmc:/GameNativePC-NX2/wine.prev.log" );
+    int log = open( "sdmc:/GameNativePC-NX2/wine.log", O_WRONLY | O_CREAT | O_TRUNC, 0644 );
     if (log >= 0)
     {
         dup2( log, 1 );
@@ -2045,8 +2045,8 @@ int main( int argc, char *argv[] )
     if (!remote) start_sockets( 0 );
     /* no exec here: argv[0] "wine" + WINELOADERNOEXEC skip reexec_loader */
     setenv( "WINELOADERNOEXEC", "1", 1 );
-    setenv( "WINEPREFIX", "/SteamNX2/prefix", 0 );
-    setenv( "HOME", "/SteamNX2", 0 );
+    setenv( "WINEPREFIX", "/GameNativePC-NX2/prefix", 0 );
+    setenv( "HOME", "/GameNativePC-NX2", 0 );
     setenv( "USER", "steamgrator", 0 );
     /* wineboot would set these. Some games build the save path from LOCALAPPDATA.
      * Same folders as create_profile_folders. */
@@ -2074,8 +2074,8 @@ int main( int argc, char *argv[] )
     setenv( "WINEDLLOVERRIDES", "dxgi,d3d11,d3d10core,d3d9,d3d8=n", 0 );
     setenv( "WINE_CPU_TOPOLOGY", "4", 0 );
     /* without the cache every shader is converted again on each run. Z: is the SD card */
-    mkdir( "sdmc:/SteamNX2/dxvk-cache", 0777 );
-    setenv( "DXVK_SHADER_CACHE_PATH", "Z:\\SteamNX2\\dxvk-cache", 0 );
+    mkdir( "sdmc:/GameNativePC-NX2/dxvk-cache", 0777 );
+    setenv( "DXVK_SHADER_CACHE_PATH", "Z:\\GameNativePC-NX2\\dxvk-cache", 0 );
     /* warnings and errors */
     setenv( "GST_DEBUG", "2", 0 );
     /* after the setenvs (the GPU driver reads the environment) and the arena checks above */
@@ -2125,7 +2125,7 @@ int main( int argc, char *argv[] )
     }
     create_profile_folders( getenv( "WINEPREFIX" ) );
     seed_registry( getenv( "WINEPREFIX" ) );
-    seed_vcruntime_files( getenv( "WINEPREFIX" ), "/SteamNX2/wine/lib/wine" );
+    seed_vcruntime_files( getenv( "WINEPREFIX" ), "/GameNativePC-NX2/wine/lib/wine" );
     seed_steam( getenv( "WINEPREFIX" ) );
     /* the wineserver thread starts on ntdll's first server_connect, once the prefix exists */
     fprintf( stderr, "nro: registered libarm64ecfex.so, libwow64fex.so and the C:/Z: devices\n" );

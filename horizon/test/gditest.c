@@ -1,6 +1,6 @@
 /* GDI only, no text. Progress goes to wine.log.
  *   x86_64-w64-mingw32-clang -O2 -Wall -nostdlib -e entry -o gditest.exe gditest.c -luser32 -lgdi32 -lkernel32
- * To run: "/SteamNX2/wine/gditest.exe" as the first line of sdmc:/SteamNX2/wine/run.txt. */
+ * To run: "/GameNativePC-NX2/wine/gditest.exe" as the first line of sdmc:/GameNativePC-NX2/wine/run.txt. */
 #include <windows.h>
 
 static HANDLE out;

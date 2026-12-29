@@ -1,7 +1,7 @@
 /* Clears the swapchain image to a cycling color, no shaders. Steps go to wine.log.
  *   x86_64-w64-mingw32-clang -O2 -Wall -nostdlib -e entry -I<vulkan headers> -o vktest.exe vktest.c -luser32
  * -lkernel32
- * To run: "/SteamNX2/wine/vktest.exe" as the first line of sdmc:/SteamNX2/wine/run.txt. */
+ * To run: "/GameNativePC-NX2/wine/vktest.exe" as the first line of sdmc:/GameNativePC-NX2/wine/run.txt. */
 #define VK_NO_PROTOTYPES
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>

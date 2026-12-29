@@ -239,7 +239,7 @@ static void start_mixer(void)
 
 void horizon_audio_load_chime(void)
 {
-    static const char path[] = "sdmc:/SteamNX2/overlay/achievement.wav";
+    static const char path[] = "sdmc:/GameNativePC-NX2/overlay/achievement.wav";
     const char *err = chime_load( path );
 
     if (err) fprintf( stderr, "horizon audio: achievement sound: %s: %s\n", path, err );

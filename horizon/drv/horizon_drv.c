@@ -283,7 +283,7 @@ static void hz_dump_window( HWND hwnd, const RECT *rect, int stride, const void 
     if (seen[i].count >= 200 || (seen[i].count >= 6 && now.tv_sec < seen[i].last + 2)) return;
     seen[i].hwnd = hwnd; seen[i].count++; seen[i].last = now.tv_sec;
 
-    snprintf( path, sizeof(path), "sdmc:/SteamNX2/tela-%x.bmp", (unsigned int)HandleToULong( hwnd ));
+    snprintf( path, sizeof(path), "sdmc:/GameNativePC-NX2/tela-%x.bmp", (unsigned int)HandleToULong( hwnd ));
     if ((f = fopen( path, "wb" )))
     {
         head[10] = 54; head[14] = 40; head[26] = 1; head[28] = 32;
@@ -297,7 +297,7 @@ static void hz_dump_window( HWND hwnd, const RECT *rect, int stride, const void 
         for (y = 0; y < h; y++) fwrite( (const uint32_t *)bits + y * stride, 4, w, f );
         fclose( f );
     }
-    snprintf( path, sizeof(path), "sdmc:/SteamNX2/tela-%x.txt", (unsigned int)HandleToULong( hwnd ));
+    snprintf( path, sizeof(path), "sdmc:/GameNativePC-NX2/tela-%x.txt", (unsigned int)HandleToULong( hwnd ));
     if ((f = fopen( path, "w" )))
     {
         hz_describe( f, hwnd, 0, &left );
@@ -503,7 +503,7 @@ static void hz_note_focus( HWND hwnd, const RECT *r, BOOL drawn )
     if (hwnd == last && drawn == last_drawn) return;
     last = hwnd;
     last_drawn = drawn;
-    if (notes >= 60 || !(f = fopen( "sdmc:/SteamNX2/janelas.txt", notes ? "a" : "w" ))) return;
+    if (notes >= 60 || !(f = fopen( "sdmc:/GameNativePC-NX2/janelas.txt", notes ? "a" : "w" ))) return;
     notes++;
     fprintf( f, "--- %u ms: foco %p em %d,%d %dx%d %s\n", (unsigned int)NtGetTickCount(), hwnd,
              (int)r->left, (int)r->top, (int)(r->right - r->left), (int)(r->bottom - r->top),

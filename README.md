@@ -30,13 +30,17 @@ Dale & Dawson running on Switch 2, with the FPS, GPU and memory counter at the t
 
 A: play. Y: settings. X: add game. Minus: switch language. Plus: exit.
 
+### Games folder
+
+Put your games in `/GameNativePC-NX2/games/` on the SD card. The file browser (X) opens there.
+
 ### Covers
 
 Put `capa.jpg`, `capa.png`, `cover.jpg`, `cover.png` or `library_600x900.jpg` in the game folder. A raw 300x450 RGBA file (`.raw`) also works.
 
 ### Game list
 
-On the SD card, `/SteamNX2/wine/games.txt`, one game per line:
+On the SD card, `/GameNativePC-NX2/wine/games.txt`, one game per line:
 
     Name|/path/game.exe|/path/cover.jpg|/path/extra-env.txt
 
@@ -80,13 +84,17 @@ Dale & Dawson rodando no Switch 2, com o contador de FPS, GPU e memória no topo
 
 A: jogar. Y: configurações. X: adicionar jogo. Menos: trocar idioma. Mais: sair.
 
+### Pasta dos jogos
+
+Coloque os jogos em `/GameNativePC-NX2/games/` no cartão. O navegador de arquivos (X) já abre nela.
+
 ### Capas
 
 Coloque `capa.jpg`, `capa.png`, `cover.jpg`, `cover.png` ou `library_600x900.jpg` na pasta do jogo. Um arquivo RGBA cru de 300x450 (`.raw`) também funciona.
 
 ### Lista de jogos
 
-No cartão, `/SteamNX2/wine/games.txt`, um jogo por linha:
+No cartão, `/GameNativePC-NX2/wine/games.txt`, um jogo por linha:
 
     Nome|/caminho/jogo.exe|/caminho/capa.jpg|/caminho/env-extra.txt
 

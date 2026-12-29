@@ -53,7 +53,7 @@ static struct node *nodes;
 static uint32_t node_count;
 static char *tree_text;
 
-static char root[PATH_CAP], deleted_path[PATH_CAP];  /* "/SteamNX2/library/N/common/Game", no "sdmc:" */
+static char root[PATH_CAP], deleted_path[PATH_CAP];  /* "/GameNativePC-NX2/library/N/common/Game", no "sdmc:" */
 static size_t root_len;
 static unsigned int appid;
 static const devoptab_t *base;
@@ -458,7 +458,7 @@ static void wait_for_pc(void)
     pthread_mutex_unlock( &state_lock );
     px = horizon_notice_create( title ? title : "Connection to the PC lost",
                                 text ? text : "The game is paused. It goes on by itself when the connection is back.",
-                                "sdmc:/SteamNX2/overlay/font%d.ttf" );
+                                "sdmc:/GameNativePC-NX2/overlay/font%d.ttf" );
     while (!stopping)
     {
         if (!shown && px)
