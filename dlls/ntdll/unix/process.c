@@ -2022,6 +2022,18 @@ NTSTATUS WINAPI NtSetInformationProcess( HANDLE handle, PROCESSINFOCLASS class, 
             default:
                 return STATUS_INVALID_PARAMETER;
             }
+#ifdef __horizon__
+            {
+                /* 0.0.61: SG_NX=1 recusa; o wow64 entao nao avisa o FEX e dados nao contam como codigo */
+                const char *nx = getenv( "SG_NX" );
+                if (enable && nx && nx[0] == '1')
+                {
+                    static LONG once;
+                    if (!InterlockedExchange( &once, 1 )) fprintf( stderr, "nro: nx: memoria executavel recusada\n" );
+                    return STATUS_ACCESS_DENIED;
+                }
+            }
+#endif
             execute_flags = *(ULONG *)info;
             virtual_set_force_exec( enable );
         }

@@ -3985,11 +3985,12 @@ done:
 
 /* 0.0.44: same path as the pointer, one buffer slot per swapchain image; semaphores are host ones */
 extern int horizon_video_hud( const uint32_t **pixels, int *w, int *h );
+extern int horizon_menu_quit_requested(void);
 
 static void hz_draw_hud( struct vulkan_queue *queue, struct swapchain *swapchain, VkPresentInfoKHR *present_info,
                          struct mempool *pool )
 {
-    static const uint32_t blank[512 * 32 * HZ_CURSOR_IMAGES];
+    uint32_t *blank;
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VkImageMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -4006,7 +4007,7 @@ static void hz_draw_hud( struct vulkan_queue *queue, struct swapchain *swapchain
 
     if (!swapchain->cursor_usable) return;
     if (!horizon_video_hud( &pixels, &w, &h )) return;
-    if (w > 512 || h > 32 || w + 8 > swapchain->extents.width || h + 8 > swapchain->extents.height) return;
+    if (w > 512 || h > 256 || w + 8 > swapchain->extents.width || h + 8 > swapchain->extents.height) return;
     size = (VkDeviceSize)w * h * 4;
 
     pthread_mutex_lock( &hz_swapchain_lock );
@@ -4016,9 +4017,14 @@ static void hz_draw_hud( struct vulkan_queue *queue, struct swapchain *swapchain
         hz_cursor_destroy( device, swapchain->hud );
         swapchain->hud = NULL;
     }
-    if (!swapchain->hud &&
-        !(swapchain->hud = hz_cursor_create( device, swapchain, queue->info.queueFamilyIndex, blank, w, h * HZ_CURSOR_IMAGES )))
-        goto done;
+    if (!swapchain->hud)
+    {
+        /* one buffer big enough for the counter and the menu */
+        if (!(blank = calloc( 512 * 256 * HZ_CURSOR_IMAGES, 4 ))) goto done;
+        swapchain->hud = hz_cursor_create( device, swapchain, queue->info.queueFamilyIndex, blank, 512, 256 * HZ_CURSOR_IMAGES );
+        free( blank );
+        if (!swapchain->hud) goto done;
+    }
     hud = swapchain->hud;
     if (index >= hud->image_count) goto done;
     if (device->p_vkWaitForFences( device->host.device, 1, &hud->fences[index], VK_TRUE, 100000000ull )) goto done;
@@ -4327,6 +4333,11 @@ static VkResult queue_present( VkQueue client_queue, const VkPresentInfoKHR *cli
     {
         hz_draw_cursor( queue, swapchain_from_handle( client_swapchains[0] ), present_info, &pool );
         hz_draw_hud( queue, swapchain_from_handle( client_swapchains[0] ), present_info, &pool );
+        if (horizon_menu_quit_requested())
+        {
+            NtTerminateProcess( 0, 0 );
+            NtTerminateProcess( NtCurrentProcess(), 0 );
+        }
     }
 #endif
     pthread_mutex_lock( &lock );

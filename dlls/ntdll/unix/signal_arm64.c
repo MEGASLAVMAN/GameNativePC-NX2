@@ -396,8 +396,8 @@ void horizon_suspend_in_syscall( BOOL rung_only )
     CONTEXT context;
 
     if (!horizon_suspend_pending( rung_only )) return;
-    if (!InterlockedExchange( &logged, 1 ))
-        fprintf( stderr, "wine: horizon: thread %04x stopped for a suspend in a syscall (first time)\n",
+    if (InterlockedIncrement( &logged ) <= 100)  /* 0.0.54 */
+        fprintf( stderr, "wine: horizon: thread %04x stopped for a suspend in a syscall\n",
                  (int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
     context.ContextFlags = CONTEXT_FULL | CONTEXT_ARM64_X18 | CONTEXT_EXCEPTION_REQUEST;
     NtGetContextThread( GetCurrentThread(), &context );

@@ -740,11 +740,15 @@ BOOLEAN KeAddSystemServiceTable( ULONG_PTR *funcs, ULONG_PTR *counters, ULONG li
 #ifdef __horizon__
 /* 0.0.30: the last system calls of each thread, and who has stopped, in sdmc:/GameNativePC-NX2/travas.txt */
 #include <pthread.h>
+#include <time.h>
 #define HZW_SLOTS 1024
 #define HZW_RING 8
+extern unsigned int hz_host_self(void);
+extern void hz_host_where( unsigned int handle, FILE *f );
+
 struct hzw
 {
-    unsigned int tid, pid, id;
+    unsigned int tid, pid, id, thread;
     const char *name;
     ULONG_PTR arg[4];
     ULONG64 handles[4];
@@ -755,6 +759,8 @@ struct hzw
 static struct hzw hzw[HZW_SLOTS];
 
 extern unsigned int hz_alert_count[4096], hz_alert_from[4096];
+
+extern volatile unsigned long long hz_fault_info[];
 
 static void *hzw_main( void *arg )
 {
@@ -768,6 +774,18 @@ static void *hzw_main( void *arg )
         sleep( 2 );
         if (!(f = fopen( "sdmc:/GameNativePC-NX2/travas.txt", round == 1 ? "w" : "a" ))) continue;
         fprintf( f, "=== volta %d (%d s)\n", round, round * 2 );
+        if (hz_fault_info[0])  /* 0.0.56 */
+        {
+            static int told_fault;
+            if (!told_fault++)
+            {
+                fprintf( f, "FALHA tipo %#llx esr %#llx pc %#llx lr %#llx far %#llx thread %#llx anchor %p\n",
+                         hz_fault_info[0] & 0xffffffff, hz_fault_info[1], hz_fault_info[2],
+                         hz_fault_info[3], hz_fault_info[4], hz_fault_info[5], (void *)&hz_host_where );
+                for (i = 0; i < (int)hz_fault_info[6]; i++)
+                    fprintf( f, "FALHA pilha %#llx\n", hz_fault_info[7 + i] );
+            }
+        }
         for (i = 0; i < HZW_SLOTS; i++)
         {
             struct hzw *w = &hzw[i];
@@ -782,7 +800,16 @@ static void *hzw_main( void *arg )
                 told[i] = 0;
                 continue;
             }
-            if (told[i]) continue;  /* already described, still stopped there */
+            if (told[i])  /* already described, still stopped there */
+            {
+                /* 0.0.53: outside a system call, look again every 40 s */
+                if (!w->inside && !(round % 20))
+                {
+                    fprintf( f, "%04x:%04x AINDA fora\n", w->pid, w->tid );
+                    hz_host_where( w->thread, f );
+                }
+                continue;
+            }
             told[i] = 1;
             fprintf( f, "%04x:%04x PARADA %s %s %x (%lx %lx %lx %lx) h=%llx,%llx,%llx,%llx\n", w->pid, w->tid,
                      w->inside ? "dentro de" : "fora, depois de", w->name ? w->name : "?", w->id,
@@ -802,6 +829,8 @@ static void *hzw_main( void *arg )
                     fprintf( f, "    %s %x a0=%lx ret=%lx\n", w->ring[k].name ? w->ring[k].name : "?", w->ring[k].id,
                              (unsigned long)w->ring[k].a0, (unsigned long)w->ring[k].ret );
             }
+            if (w->name && !strstr( w->name, "TerminateThread" )) hz_host_where( w->thread, f );
+            fflush( f );
         }
         fclose( f );
     }
@@ -824,8 +853,26 @@ static struct hzw *hzw_slot(void)
         memset( w, 0, sizeof(*w) );
         w->pid = HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess );
         w->tid = tid;
+        w->thread = hz_host_self();
     }
     return w;
+}
+
+/* 0.0.54: who asked whom to stop, and where the target was */
+extern int hz_log_sync_all;
+
+void hz_note_suspend( unsigned int target )
+{
+    static LONG count;
+    struct hzw *w = &hzw[(target >> 2) % HZW_SLOTS];
+    LONG n = InterlockedIncrement( &count );
+
+    hz_log_sync_all = 1;
+    if (n > 100) return;
+    fprintf( stderr, "susp %d: %04x pede para pausar %04x (ultima chamada %s, %s)\n", (int)n,
+             (int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), target,
+             w->tid == target && w->name ? w->name : "?", w->tid == target && w->inside ? "dentro" : "fora" );
+    if (n <= 20 && w->tid == target) hz_host_where( w->thread, stderr );
 }
 
 static void hz_watch_enter( UINT id, const char *name, ULONG_PTR *args, ULONG len )
@@ -835,6 +882,27 @@ static void hz_watch_enter( UINT id, const char *name, ULONG_PTR *args, ULONG le
     unsigned int i, n = len / sizeof(ULONG_PTR);
 
     pthread_once( &once, hzw_start );
+    {
+        /* 0.0.55: does the crash recorder work at all? SG_TESTFAULT=seconds */
+        static int after = -1;
+        static time_t start;
+
+        if (after < 0)
+        {
+            const char *v = getenv( "SG_TESTFAULT" );
+            start = time( NULL );
+            after = v ? atoi( v ) : 0;
+        }
+        if (after > 0 && time( NULL ) - start >= after)
+        {
+            after = 0;
+            hz_log_sync_all = 1;
+            fprintf( stderr, "testfault: falha de proposito agora, thread %04x\n",
+                     (int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
+            *(volatile int *)0x10 = 1;
+            fprintf( stderr, "testfault: passou da falha\n" );
+        }
+    }
     w = hzw_slot();
     w->id = id;
     w->name = name;
@@ -894,6 +962,8 @@ void trace_syscall( UINT id, ULONG_PTR *args, ULONG len )
     { extern int horizon_rastro;
       if (horizon_rastro)
       {
+          { extern void horizon_gravar_passo( unsigned int, const char *, unsigned int, const ULONG_PTR *, unsigned int );
+            horizon_gravar_passo( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), names ? names[num] : NULL, id, args, len ); }
           hz_watch_enter( id, names ? names[num] : NULL, args, len );
           return;
       }
@@ -925,6 +995,8 @@ void trace_sysret( UINT id, ULONG_PTR retval )
     { extern int horizon_rastro;
       if (horizon_rastro)
       {
+          { extern void horizon_gravar_volta( unsigned int, unsigned long long );
+            horizon_gravar_volta( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), retval ); }
           hz_watch_leave( retval );
           return;
       }

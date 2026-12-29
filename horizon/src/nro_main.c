@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/iosupport.h>  /* __get_handle */
+#include <stdalign.h>
 #include <switch.h>  /* socketInitializeDefault */
 #include <hzposix.h>
 
@@ -158,6 +159,171 @@ static char *default_program(void)
 }
 
 #include "nro_menu.h"
+
+/* 0.0.52: a hardware fault kills the process without a word. Say where first.
+ * Returning from here still ends the process, as before. */
+alignas(16) u8 __nx_exception_stack[0x8000];
+u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
+u32 __nx_exception_ignoredebug = 1;
+
+/* 0.0.56: nothing here may take a lock or call libc output. Keep the numbers,
+ * hold this thread so the process stays up, and let the watcher write them.
+ * [0] type|1<<32, [1] esr, [2] pc, [3] lr, [4] far, [5] thread, [6] nframes, [7..] frames */
+volatile unsigned long long hz_fault_info[24];
+
+void __libnx_exception_handler( ThreadExceptionDump *ctx )
+{
+    static u32 once;
+    u64 fp, pair[2];
+    int n = 0;
+
+    if (!__atomic_exchange_n( &once, 1, __ATOMIC_ACQ_REL ))
+    {
+        hz_fault_info[1] = ctx->esr;
+        hz_fault_info[2] = ctx->pc.x;
+        hz_fault_info[3] = ctx->lr.x;
+        hz_fault_info[4] = ctx->far.x;
+        hz_fault_info[5] = threadGetCurHandle();
+        for (fp = ctx->fp.x; fp && !(fp & 7) && n < 16; )
+        {
+            MemoryInfo mi;
+            u32 pi;
+            if (R_FAILED( svcQueryMemory( &mi, &pi, fp ) ) || !(mi.perm & Perm_R) || fp + 16 > mi.addr + mi.size) break;
+            pair[0] = ((const u64 *)fp)[0];
+            pair[1] = ((const u64 *)fp)[1];
+            if (!pair[1]) break;
+            hz_fault_info[7 + n++] = pair[1];
+            if (pair[0] <= fp) break;
+            fp = pair[0];
+        }
+        hz_fault_info[6] = n;
+        __atomic_store_n( &hz_fault_info[0], ctx->error_desc | 0x100000000ull, __ATOMIC_RELEASE );
+    }
+    for (;;) svcSleepThread( 100000000 );
+}
+
+/* 0.0.53: where a thread of ours is right now, for travas.txt. The thread is
+ * paused only while its registers are copied: nothing that takes a lock runs
+ * meanwhile. */
+static int hz_readable( u64 addr, u64 len )
+{
+    MemoryInfo mi;
+    u32 pi;
+    if (R_FAILED( svcQueryMemory( &mi, &pi, addr ) )) return 0;
+    return (mi.perm & Perm_R) && addr + len <= mi.addr + mi.size;
+}
+
+unsigned int hz_host_self(void)
+{
+    return threadGetCurHandle();
+}
+
+void hz_host_where( unsigned int handle, FILE *f )
+{
+    ThreadContext ctx;
+    MemoryInfo mi;
+    u32 pi, code[9];
+    u64 ticks0 = 0, ticks1 = 0, frames[16], state[24], fp, pair[2], at[2];
+    int i, nframes = 0, nstate = 0, ncode = 0;
+    Result rc;
+
+    if (!handle || handle == threadGetCurHandle()) return;
+    svcGetInfo( &ticks0, InfoType_ThreadTickCount, handle, UINT64_MAX );
+    svcSleepThread( 50000000 );
+    svcGetInfo( &ticks1, InfoType_ThreadTickCount, handle, UINT64_MAX );
+    if (R_FAILED( rc = svcSetThreadActivity( handle, ThreadActivity_Paused ) ))
+    {
+        fprintf( f, "    onde: nao pausou (%#x)\n", rc );
+        return;
+    }
+    memset( &ctx, 0, sizeof(ctx) );
+    if (R_SUCCEEDED( rc = svcGetThreadContext3( &ctx, handle ) ))
+    {
+        for (fp = ctx.fp; fp && !(fp & 7) && nframes < 16; )
+        {
+            if (!hz_readable( fp, 16 )) break;
+            memcpy( pair, (const void *)fp, sizeof(pair) );
+            if (!pair[1]) break;
+            frames[nframes++] = pair[1];
+            if (pair[0] <= fp) break;
+            fp = pair[0];
+        }
+        /* FEX keeps its thread state behind x28 */
+        if (!(ctx.cpu_gprs[28].x & 7) && hz_readable( ctx.cpu_gprs[28].x, sizeof(state) ))
+        {
+            memcpy( state, (const void *)ctx.cpu_gprs[28].x, sizeof(state) );
+            nstate = 24;
+        }
+        if (ctx.pc.x > 16 && hz_readable( ctx.pc.x - 16, sizeof(code) ))
+        {
+            memcpy( code, (const void *)(ctx.pc.x - 16), sizeof(code) );
+            ncode = 9;
+        }
+    }
+    svcSetThreadActivity( handle, ThreadActivity_Runnable );
+    if (R_FAILED( rc ))
+    {
+        fprintf( f, "    onde: sem registradores (%#x)\n", rc );
+        return;
+    }
+
+    fprintf( f, "    onde: cpu %llu ticks em 50 ms, anchor hz_host_where=%p\n",
+             (unsigned long long)(ticks1 - ticks0), (void *)&hz_host_where );
+    at[0] = ctx.pc.x;
+    at[1] = ctx.lr;
+    for (i = 0; i < 2 + nframes; i++)
+    {
+        u64 a = i < 2 ? at[i] : frames[i - 2];
+        if (R_FAILED( svcQueryMemory( &mi, &pi, a ) )) memset( &mi, 0, sizeof(mi) );
+        fprintf( f, "    %s %#llx (regiao %#llx tam %#llx perm %u tipo %u)\n",
+                 i == 0 ? "pc" : i == 1 ? "lr" : "pilha", (unsigned long long)a,
+                 (unsigned long long)mi.addr, (unsigned long long)mi.size, mi.perm, mi.type & 0xff );
+    }
+    fprintf( f, "    sp %#llx fp %#llx psr %#x\n", (unsigned long long)ctx.sp,
+             (unsigned long long)ctx.fp, ctx.psr );
+    for (i = 0; i < 29; i++)
+        fprintf( f, "%s x%d=%llx%s", i % 6 ? "" : "   ", i, (unsigned long long)ctx.cpu_gprs[i].x,
+                 i % 6 == 5 || i == 28 ? "\n" : "" );
+    for (i = 0; i < nstate; i++)
+        fprintf( f, "%s %llx%s", i % 6 ? "" : "    estado:", (unsigned long long)state[i],
+                 i % 6 == 5 ? "\n" : "" );
+    if (ncode)
+    {
+        fprintf( f, "    codigo pc-16:" );
+        for (i = 0; i < ncode; i++) fprintf( f, " %08x", code[i] );
+        fprintf( f, "\n" );
+    }
+}
+
+/* 0.0.54: the process has been ending without a word. Say who asks for it.
+ * Linked with --wrap for each of these. */
+int hz_log_sync_all;
+
+static void end_note( const char *what, unsigned long long code, void *caller )
+{
+    char line[200];
+    hz_log_sync_all = 1;
+    snprintf( line, sizeof(line), "nro: [FIM] %s codigo %#llx chamado de %p thread %#x anchor hz_host_where=%p\n",
+              what, code, caller, threadGetCurHandle(), (void *)&hz_host_where );
+    write( 2, line, strlen( line ) );
+    fsync( 2 );
+}
+
+extern void __real_abort(void) __attribute__((noreturn));
+extern void __real_exit( int ) __attribute__((noreturn));
+extern void __real_diagAbortWithResult( Result ) __attribute__((noreturn));
+extern Result __real_svcBreak( u32, uintptr_t, uintptr_t );
+extern void __real_svcExitProcess(void) __attribute__((noreturn));
+
+void __wrap_abort(void) { end_note( "abort", 0, __builtin_return_address(0) ); __real_abort(); }
+void __wrap_exit( int code ) { end_note( "exit", (unsigned int)code, __builtin_return_address(0) ); __real_exit( code ); }
+void __wrap_diagAbortWithResult( Result rc ) { end_note( "diagAbort", rc, __builtin_return_address(0) ); __real_diagAbortWithResult( rc ); }
+Result __wrap_svcBreak( u32 why, uintptr_t addr, uintptr_t size )
+{
+    end_note( "svcBreak", why, __builtin_return_address(0) );
+    return __real_svcBreak( why, addr, size );
+}
+void __wrap_svcExitProcess(void) { end_note( "svcExitProcess", 0, __builtin_return_address(0) ); __real_svcExitProcess(); }
 
 /* o hbloader carrega este NRO de novo quando o jogo fecha, e o menu aparece */
 static void menu_return_here( const char *self )
@@ -424,6 +590,7 @@ static void load_env_file(void)
 extern int FEXUnixLib_HorizonJitReleaseAll(void);  /* fex/src/Source/Windows/UnixLib/FEXUnixLibHorizonJit.cpp */
 extern void horizon_vulkan_release_host_memory(void);
 extern void horizon_audio_shutdown(void);
+static void horizon_medir_fim(void);
 extern void __malloc_lock( struct _reent *r );
 
 /* write(2) only: a paused thread may hold the stderr lock */
@@ -438,6 +605,14 @@ static Thread exit_watchdog_thread;
 static int exit_watchdog_started;
 static UEvent exit_watchdog_done;
 
+extern int hzb_heap_restore(void);
+/* 0.0.57: 0 ate um programa ser escolhido */
+static int program_started;
+
+/* libnx chama na saida, antes de fechar o cartao */
+void userAppExit(void) { exit_log( "nro: exit: userAppExit" ); }
+__attribute__((destructor)) static void exit_note_destructor(void) { exit_log( "nro: exit: destrutores" ); }
+
 /* registered first so it runs last, after the wineserver stops and sockets close */
 static void release_process_memory(void)
 {
@@ -446,6 +621,14 @@ static void release_process_memory(void)
 
     /* first, while the driver's threads can still take their locks:
      * pages the GPU maps can't be unmapped from the arena */
+    if (!program_started)
+    {
+        exit_drivers();
+        exit_log( "nro: exit: menu sem jogo, sem a limpeza do Wine" );
+        exit_log( hzb_heap_restore() ? "nro: exit: memoria NAO devolvida" : "nro: exit: memoria devolvida" );
+        return;
+    }
+    horizon_medir_fim();
     horizon_audio_shutdown();
     horizon_vulkan_release_host_memory();
     /* libounce would close these after NVK's own threads have ended, and hbmenu comes back without a picture */
@@ -1937,6 +2120,359 @@ _ssize_t __real__write_r( struct _reent *r, int fd, const void *buf, size_t len 
 static Mutex log_write_lock;  /* libnx one: usable before any thread is attached */
 static void *log_file;  /* the newlib file behind fds 1 and 2, Wine's std handles are dups of them */
 
+/* 0.0.60: gravador de passos. Anel de linhas fixas num arquivo de tamanho fixo: o que ja foi
+ * entregue ao servico de arquivos fica, mesmo que o processo morra sem avisar. */
+#define PASSO_LINHA 96
+#define PASSO_TOTAL 2048
+int horizon_gravar;
+static FsFile passo_file;
+static Mutex passo_lock;
+static unsigned int passo_seq;
+static u64 passo_flush;
+
+static void passo_escreve( const char *texto )
+{
+    char linha[PASSO_LINHA];
+    size_t n = strlen( texto );
+    u64 agora;
+
+    if (n > PASSO_LINHA - 1) n = PASSO_LINHA - 1;
+    memset( linha, ' ', sizeof(linha) );
+    memcpy( linha, texto, n );
+    linha[PASSO_LINHA - 1] = '\n';
+    mutexLock( &passo_lock );
+    fsFileWrite( &passo_file, (s64)(passo_seq % PASSO_TOTAL) * PASSO_LINHA, linha, sizeof(linha), FsWriteOption_None );
+    passo_seq++;
+    agora = armGetSystemTick();
+    if (armTicksToNs( agora - passo_flush ) > 100000000ULL) { fsFileFlush( &passo_file ); passo_flush = agora; }
+    mutexUnlock( &passo_lock );
+}
+
+void horizon_gravar_passo( unsigned int tid, const char *nome, unsigned int id,
+                           const uintptr_t *args, unsigned int len )
+{
+    char t[PASSO_LINHA], n[16];
+    unsigned long long a[4] = { 0 };
+    unsigned int i;
+
+    if (!horizon_gravar) return;
+    for (i = 0; i < 4 && i < len / sizeof(uintptr_t); i++) a[i] = args[i];
+    if (!nome) { snprintf( n, sizeof(n), "%04x", id ); nome = n; }
+    snprintf( t, sizeof(t), "%08u %04x > %.34s %llx %llx %llx %llx", passo_seq, tid, nome, a[0], a[1], a[2], a[3] );
+    passo_escreve( t );
+}
+
+void horizon_gravar_volta( unsigned int tid, unsigned long long ret )
+{
+    char t[PASSO_LINHA];
+
+    if (!horizon_gravar) return;
+    snprintf( t, sizeof(t), "%08u %04x < %llx", passo_seq, tid, ret );
+    passo_escreve( t );
+}
+
+/* 0.0.61: medicao (SG_MEDIR=1) e cache de stat da pasta dos jogos (SG_CACHE=1).
+ * Sem a variavel as funcoes abaixo so repassam a chamada. Ligadas com --wrap no build.sh. */
+#include <stdarg.h>
+static volatile int medir_on, cache_on;
+volatile unsigned int horizon_presents;  /* horizon_video.c soma um por quadro */
+static unsigned long long med_open_n, med_open_t, med_stat_n, med_stat_t, med_hit, med_hit_total,
+                          med_read_n, med_read_t, med_read_b;
+#define MED_ADD(v, x) __atomic_add_fetch( &(v), (x), __ATOMIC_RELAXED )
+#define MED_PEGA(v) __atomic_exchange_n( &(v), 0, __ATOMIC_RELAXED )
+
+#define SC_SLOTS 16384
+#define SC_SUJOS 1024
+struct sc_item { char *path; struct stat st; int err; };
+static struct sc_item *sc_tab;
+static unsigned int sc_usados, sc_geracao, sc_n_sujos;
+static char *sc_sujos[SC_SUJOS];
+static Mutex sc_lock;
+
+static unsigned int sc_hash( const char *p )
+{
+    unsigned int h = 2166136261u;
+    while (*p) h = (h ^ (unsigned char)*p++) * 16777619u;
+    return h;
+}
+
+static int sc_sujo( const char *path )
+{
+    unsigned int i;
+    for (i = 0; i < sc_n_sujos; i++) if (!strcmp( sc_sujos[i], path )) return 1;
+    return 0;
+}
+
+/* algo vai mudar na pasta dos jogos: esquece tudo e nunca mais guarda esse caminho */
+static void sc_muda( const char *path )
+{
+    char abs[1024];
+    unsigned int i;
+    int guardado = errno;
+
+    if (!cache_on || !path) return;
+    if (path[0] != '/' && !strchr( path, ':' ))
+    {
+        size_t n;
+        if (!getcwd( abs, sizeof(abs) )) { cache_on = 0; errno = guardado; return; }
+        n = strlen( abs );
+        snprintf( abs + n, sizeof(abs) - n, "/%s", path );
+        path = abs;
+    }
+    if (strstr( path, "GameNativePC-NX2/games" ))
+    {
+        const char *p = path;
+        if (!strncmp( p, "sdmc:", 5 )) p += 5;
+        mutexLock( &sc_lock );
+        for (i = 0; i < SC_SLOTS; i++) if (sc_tab[i].path) { free( sc_tab[i].path ); sc_tab[i].path = NULL; }
+        sc_usados = 0;
+        sc_geracao++;
+        if (!sc_sujo( p ))
+        {
+            if (sc_n_sujos < SC_SUJOS && (sc_sujos[sc_n_sujos] = strdup( p ))) sc_n_sujos++;
+            else cache_on = 0;
+        }
+        mutexUnlock( &sc_lock );
+    }
+    errno = guardado;
+}
+
+static int sc_stat( const char *path, struct stat *st, int (*real)( const char *, struct stat * ) )
+{
+    u64 t0 = medir_on ? armGetSystemTick() : 0;
+    int ret = -1, err = 0, achou = 0;
+    int usa = cache_on && path && strstr( path, "GameNativePC-NX2/games/" );
+    const char *chave = path;
+    unsigned int geracao = 0, i = 0;
+
+    if (usa)
+    {
+        if (!strncmp( chave, "sdmc:", 5 )) chave += 5;
+        mutexLock( &sc_lock );
+        geracao = sc_geracao;
+        for (i = sc_hash( chave ) % SC_SLOTS; sc_tab[i].path; i = (i + 1) % SC_SLOTS)
+        {
+            if (strcmp( sc_tab[i].path, chave )) continue;
+            err = sc_tab[i].err;
+            if (!err) { *st = sc_tab[i].st; ret = 0; }
+            achou = 1;
+            break;
+        }
+        mutexUnlock( &sc_lock );
+    }
+    if (!achou)
+    {
+        ret = real( path, st );
+        err = ret ? errno : 0;
+        if (usa && (!ret || err == ENOENT || err == ENOTDIR))
+        {
+            mutexLock( &sc_lock );
+            if (geracao == sc_geracao && sc_usados < SC_SLOTS * 3 / 4 && !sc_sujo( chave ))
+            {
+                for (i = sc_hash( chave ) % SC_SLOTS; sc_tab[i].path; i = (i + 1) % SC_SLOTS)
+                    if (!strcmp( sc_tab[i].path, chave )) break;
+                if (!sc_tab[i].path && (sc_tab[i].path = strdup( chave )))
+                {
+                    sc_tab[i].err = err;
+                    if (!err) sc_tab[i].st = *st;
+                    sc_usados++;
+                }
+            }
+            mutexUnlock( &sc_lock );
+        }
+    }
+    else { MED_ADD( med_hit, 1 ); MED_ADD( med_hit_total, 1 ); }
+    if (medir_on) { MED_ADD( med_stat_n, 1 ); MED_ADD( med_stat_t, armGetSystemTick() - t0 ); }
+    if (ret) errno = err;
+    return ret;
+}
+
+extern int __real_stat( const char *path, struct stat *st );
+extern int __real_lstat( const char *path, struct stat *st );
+extern int __real_unlink( const char *path );
+extern int __real_remove( const char *path );
+extern int __real_rename( const char *from, const char *to );
+extern int __real_mkdir( const char *path, mode_t mode );
+extern int __real_rmdir( const char *path );
+extern int __real_horizon_open( const char *path, int flags, ... );
+extern ssize_t __real_horizon_read( int fd, void *buf, size_t count );
+extern ssize_t __real_horizon_pread( int fd, void *buf, size_t count, off_t offset );
+
+int __wrap_stat( const char *path, struct stat *st ) { return sc_stat( path, st, __real_stat ); }
+int __wrap_lstat( const char *path, struct stat *st ) { return sc_stat( path, st, __real_lstat ); }
+int __wrap_unlink( const char *path ) { int r; sc_muda( path ); r = __real_unlink( path ); sc_muda( path ); return r; }
+int __wrap_remove( const char *path ) { int r; sc_muda( path ); r = __real_remove( path ); sc_muda( path ); return r; }
+int __wrap_rmdir( const char *path ) { int r; sc_muda( path ); r = __real_rmdir( path ); sc_muda( path ); return r; }
+int __wrap_mkdir( const char *path, mode_t mode ) { int r; sc_muda( path ); r = __real_mkdir( path, mode ); sc_muda( path ); return r; }
+int __wrap_rename( const char *from, const char *to )
+{
+    int r;
+    sc_muda( from ); sc_muda( to );
+    r = __real_rename( from, to );
+    sc_muda( from ); sc_muda( to );
+    return r;
+}
+
+int __wrap_horizon_open( const char *path, int flags, ... )
+{
+    int fd, escreve = flags & (O_CREAT | O_WRONLY | O_RDWR | O_TRUNC);
+    mode_t mode = 0;
+    u64 t0;
+
+    if (flags & O_CREAT)
+    {
+        va_list ap;
+        va_start( ap, flags );
+        mode = va_arg( ap, int );
+        va_end( ap );
+    }
+    if (escreve) sc_muda( path );
+    t0 = medir_on ? armGetSystemTick() : 0;
+    fd = __real_horizon_open( path, flags, mode );
+    if (medir_on) { MED_ADD( med_open_n, 1 ); MED_ADD( med_open_t, armGetSystemTick() - t0 ); }
+    if (escreve) sc_muda( path );
+    return fd;
+}
+
+static void med_leitura( u64 t0, ssize_t lidos )
+{
+    MED_ADD( med_read_n, 1 );
+    MED_ADD( med_read_t, armGetSystemTick() - t0 );
+    if (lidos > 0) MED_ADD( med_read_b, lidos );
+}
+
+/* so arquivos: os fds do hzposix comecam em 0x4000 e esperam por outros processos */
+ssize_t __wrap_horizon_read( int fd, void *buf, size_t count )
+{
+    u64 t0;
+    ssize_t r;
+    if (!medir_on || fd < 3 || fd >= 0x4000) return __real_horizon_read( fd, buf, count );
+    t0 = armGetSystemTick();
+    r = __real_horizon_read( fd, buf, count );
+    med_leitura( t0, r );
+    return r;
+}
+
+ssize_t __wrap_horizon_pread( int fd, void *buf, size_t count, off_t offset )
+{
+    u64 t0;
+    ssize_t r;
+    if (!medir_on || fd < 3 || fd >= 0x4000) return __real_horizon_pread( fd, buf, count, offset );
+    t0 = armGetSystemTick();
+    r = __real_horizon_pread( fd, buf, count, offset );
+    med_leitura( t0, r );
+    return r;
+}
+
+extern int horizon_gpu_load(void);
+extern void horizon_audio_stats( unsigned long *mixed, unsigned long *partial, unsigned long *empty );
+extern unsigned long heapGetFreeSize( void );
+
+static Thread med_thread_h;
+static volatile int med_sair;
+static int med_rodando;
+
+static void med_thread( void *arg )
+{
+    u64 inicio = armGetSystemTick(), ultimo = inicio;
+    unsigned int quadros = horizon_presents, voltas = 0, gpu_n = 0, gpu_soma = 0, gpu_max = 0;
+    unsigned long a0 = 0, f0 = 0, v0 = 0;
+
+    while (!med_sair)
+    {
+        u64 agora, ns;
+
+        svcSleepThread( 100000000ULL );
+        if (!(++voltas % 5))
+        {
+            int g = horizon_gpu_load();
+            if (g >= 0) { gpu_soma += g; gpu_n++; if ((unsigned int)g > gpu_max) gpu_max = g; }
+        }
+        agora = armGetSystemTick();
+        ns = armTicksToNs( agora - ultimo );
+        if (ns < 5000000000ULL) continue;
+        {
+            unsigned int q = horizon_presents;
+            unsigned long a, f, v;
+            u64 total = 0, usada = 0;
+
+            svcGetInfo( &total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0 );
+            svcGetInfo( &usada, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0 );
+            if (usada > heapGetFreeSize()) usada -= heapGetFreeSize();
+            horizon_audio_stats( &a, &f, &v );
+            fprintf( stderr, "medir: t=%llus fps=%.1f gpu=%u%% (max %u%%) ram=%.2f/%.2fG | abrir=%llu %llums | stat=%llu %llums (cache %llu) | "
+                             "ler=%llu %llums %lluKB | audio blocos=%lu parciais=%lu vazios=%lu\n",
+                     (unsigned long long)(armTicksToNs( agora - inicio ) / 1000000000ULL),
+                     (q - quadros) * 1e9 / ns, gpu_n ? gpu_soma / gpu_n : 0, gpu_max,
+                     usada / 1073741824.0, total / 1073741824.0,
+                     (unsigned long long)MED_PEGA( med_open_n ), (unsigned long long)(armTicksToNs( MED_PEGA( med_open_t ) ) / 1000000),
+                     (unsigned long long)MED_PEGA( med_stat_n ), (unsigned long long)(armTicksToNs( MED_PEGA( med_stat_t ) ) / 1000000),
+                     (unsigned long long)MED_PEGA( med_hit ),
+                     (unsigned long long)MED_PEGA( med_read_n ), (unsigned long long)(armTicksToNs( MED_PEGA( med_read_t ) ) / 1000000),
+                     (unsigned long long)(MED_PEGA( med_read_b ) / 1024), a - a0, f - f0, v - v0 );
+            quadros = q; a0 = a; f0 = f; v0 = v;
+            gpu_n = gpu_soma = gpu_max = 0;
+            ultimo = agora;
+        }
+    }
+}
+
+static void horizon_medir_inicio(void)
+{
+    const char *e = getenv( "SG_CACHE" );
+
+    if (e && e[0] == '1' && (sc_tab = calloc( SC_SLOTS, sizeof(*sc_tab) )))
+    {
+        cache_on = 1;
+        fprintf( stderr, "nro: cache: ligado\n" );
+    }
+    e = getenv( "SG_MEDIR" );
+    if (e && e[0] == '1' && R_SUCCEEDED( threadCreate( &med_thread_h, med_thread, NULL, NULL, 0x10000, 0x3b, -2 ) ))
+    {
+        medir_on = 1;
+        if (R_SUCCEEDED( threadStart( &med_thread_h ) )) med_rodando = 1;
+        fprintf( stderr, "nro: medir: ligado, uma linha a cada 5 s\n" );
+    }
+}
+
+/* antes de devolver a memoria: nenhuma thread nossa pode continuar rodando */
+static void horizon_medir_fim(void)
+{
+    if (cache_on) fprintf( stderr, "nro: cache: %llu respostas sem ir ao cartao\n", med_hit_total );
+    if (!med_rodando) return;
+    med_sair = 1;
+    threadWaitForExit( &med_thread_h );
+    threadClose( &med_thread_h );
+    med_rodando = 0;
+}
+
+static void horizon_gravar_inicio(void)
+{
+    const char *e = getenv( "SG_GRAVAR" );
+    FsFileSystem *fs = fsdevGetDeviceFileSystem( "sdmc" );
+    static const char nome[] = "/GameNativePC-NX2/passos.txt";
+    static char vazio[PASSO_LINHA * 64];
+    unsigned int i;
+
+    if (!e || e[0] != '1' || !fs) return;
+    remove( "sdmc:/GameNativePC-NX2/passos.prev.txt" );
+    rename( "sdmc:/GameNativePC-NX2/passos.txt", "sdmc:/GameNativePC-NX2/passos.prev.txt" );
+    fsFsCreateFile( fs, nome, (s64)PASSO_LINHA * PASSO_TOTAL, 0 );
+    if (R_FAILED( fsFsOpenFile( fs, nome, FsOpenMode_Write, &passo_file ) ))
+    {
+        fprintf( stderr, "nro: gravar: nao abriu passos.txt\n" );
+        return;
+    }
+    memset( vazio, ' ', sizeof(vazio) );
+    for (i = PASSO_LINHA - 1; i < sizeof(vazio); i += PASSO_LINHA) vazio[i] = '\n';
+    for (i = 0; i < PASSO_TOTAL / 64; i++)
+        fsFileWrite( &passo_file, (s64)i * sizeof(vazio), vazio, sizeof(vazio), FsWriteOption_None );
+    fsFileFlush( &passo_file );
+    hz_log_sync_all = 1;
+    horizon_gravar = 1;
+    fprintf( stderr, "nro: gravar: ligado, passos em passos.txt\n" );
+}
+
 /* horizon_posix.c: pwrite to the log becomes an append */
 int horizon_is_log_fd( int fd )
 {
@@ -1958,13 +2494,13 @@ _ssize_t __wrap__write_r( struct _reent *r, int fd, const void *buf, size_t len 
     if (fd != 1 && fd != 2 && (!log_file || !handle || handle->fileStruct != log_file))
         return __real__write_r( r, fd, buf, len );
     /* dropped unless R3 turned the trace on, writing every syscall to the SD makes games unplayable */
-    if (!horizon_trace_on && len >= 5 && !memcmp( buf, "fex: ", 5 )) return len;
+    if (!horizon_trace_on && !horizon_gravar && len >= 5 && !memcmp( buf, "fex: ", 5 )) return len;
     mutexLock( &log_write_lock );
     ret = __real__write_r( r, fd, buf, len );
     {
         static u64 last_sync;  /* E2e15: a crash must not take the end of the log with it */
         u64 now = armGetSystemTick();
-        if (armTicksToNs( now - last_sync ) > 100000000ULL) { fsync( fd ); last_sync = now; }
+        if (hz_log_sync_all || armTicksToNs( now - last_sync ) > 100000000ULL) { fsync( fd ); last_sync = now; }
     }
     mutexUnlock( &log_write_lock );
     return ret;
@@ -2028,6 +2564,9 @@ int main( int argc, char *argv[] )
         if (program[0] && argc > 0) menu_return_here( argv[0] );
         if (!program[0]) program = default_program();
     }
+    program_started = 1;
+    horizon_gravar_inicio();
+    horizon_medir_inicio();
     horizon_chain_init( argc > 0 ? argv[0] : NULL, program );
     remote = getenv( "SG_REMOTE" ) && getenv( "SG_REMOTE" )[0];
     if (remote)  /* game files are on the PC: before anything looks at them */

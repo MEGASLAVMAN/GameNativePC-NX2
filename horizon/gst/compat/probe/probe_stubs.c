@@ -9,3 +9,4 @@ void horizon_socks_poll(void) {}
 void horizon_audio_file_opened(void) {}
 void horizon_remote_wait(void) {}
 void horizon_remote_pread(void) {}
+void hz_lazy_release_logged(void) {}

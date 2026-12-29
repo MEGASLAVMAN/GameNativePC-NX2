@@ -22,8 +22,19 @@ Updated on 2026-12-29.
 |---|---|---|
 | Dale & Dawson | 64-bit | Opens and shows its main menu at 60 FPS, but **cannot be played yet**: it needs Steam. |
 | Venba (GOG) | 32-bit | Reaches the main menu at 60 FPS, **without sound** for now. Gameplay still being tested. |
+| FATE: The Traitor Soul (GOG) | 32-bit | Playable. Loads fast, about 180 FPS in the main menu and 63-71 FPS in game (GPU 28-37%, 2.9 GB RAM). Needs manual adjustments, see below. |
 
 Notes for Venba: it needs the 32-bit Wine files (not in the published release yet), `UnityCrashHandler32.exe` renamed so it does not start, and audio turned off for this game.
+
+![FATE: The Traitor Soul - Switch 2](docs/fate-fps.jpg)
+
+FATE running on Switch 2, with the FPS, GPU and memory counter at the top. The game belongs to its developer and is not included.
+
+Notes for FATE: the manual adjustments are not part of the app yet (a relocation list for `Fate.exe`, the NX_COMPAT flag on some of the game files, and a per-game `.env`). Keep `SG_GRAVAR` off: the step recorder writes to the SD card on every system call and makes the game very slow.
+
+#### 0.0.61 (source only, not tested on the console yet)
+
+Optional per-game settings in the game `.env`, all off by default: `SG_MEDIR=1` (FPS, GPU, RAM, file and audio numbers in the log), `SG_CACHE=1` (cache of file lookups in the games folder), `SG_NX=1` (refuse executable data memory to old programs), `SG_PAUSA=1` (suspend point for threads waiting on an address), `SG_AUDIO_MS=170` (longer audio buffer).
 
 ### What this project adds
 
@@ -87,8 +98,19 @@ Atualizado em 29/12/2026.
 |---|---|---|
 | Dale & Dawson | 64 bits | Abre e mostra o menu principal a 60 FPS, mas **ainda não dá para jogar**: precisa da Steam. |
 | Venba (GOG) | 32 bits | Chega ao menu principal a 60 FPS, **sem som** por enquanto. A partida ainda está em teste. |
+| FATE: The Traitor Soul (GOG) | 32 bits | Jogável. Carrega rápido, cerca de 180 FPS no menu principal e 63 a 71 FPS dentro do jogo (GPU 28-37%, 2,9 GB de RAM). Precisa de ajustes manuais, veja abaixo. |
 
 Notas do Venba: precisa dos arquivos de 32 bits do Wine (ainda não estão no release publicado), do `UnityCrashHandler32.exe` renomeado para não abrir e do som desligado nesse jogo.
+
+![FATE: The Traitor Soul - Switch 2](docs/fate-fps.jpg)
+
+FATE rodando no Switch 2, com o contador de FPS, GPU e memória no topo. O jogo pertence ao seu desenvolvedor e não acompanha o projeto.
+
+Notas do FATE: os ajustes manuais ainda não fazem parte do app (uma lista de relocação para o `Fate.exe`, a marca NX_COMPAT em alguns arquivos do jogo e um `.env` próprio). Deixe o `SG_GRAVAR` desligado: o gravador de passos escreve no cartão a cada chamada de sistema e deixa o jogo muito lento.
+
+#### 0.0.61 (só o código, ainda não testada no console)
+
+Ajustes opcionais no `.env` de cada jogo, todos desligados de fábrica: `SG_MEDIR=1` (FPS, GPU, RAM, arquivos e áudio no log), `SG_CACHE=1` (cache de busca de arquivos na pasta dos jogos), `SG_NX=1` (recusa memória de dados executável a programas antigos), `SG_PAUSA=1` (ponto de pausa para threads esperando um endereço), `SG_AUDIO_MS=170` (buffer de som maior).
 
 ### O que este projeto acrescenta
 

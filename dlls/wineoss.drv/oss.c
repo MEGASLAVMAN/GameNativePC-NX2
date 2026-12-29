@@ -247,6 +247,9 @@ static NTSTATUS oss_process_attach(void *args)
 
         NtQuerySystemInformation(SystemEmulationBasicInformation, &info, sizeof(info), NULL);
         zero_bits = (ULONG_PTR)info.HighestUserAddress | 0x7fffffff;
+#ifdef __horizon__
+        fprintf(stderr, "horizon audio: [D] 32 bits, zero_bits %#lx\n", (unsigned long)zero_bits);
+#endif
     }
 #endif
     return STATUS_SUCCESS;
@@ -618,6 +621,11 @@ static NTSTATUS oss_create_stream(void *args)
 #ifdef __horizon__
     if(params->flow == eRender && params->share == AUDCLNT_SHAREMODE_SHARED)
         duration = stream_duration(duration, params->period);
+    {
+        /* test knob: SG_AUDIO_MS=170 gives the game a longer buffer */
+        const char *ms = getenv("SG_AUDIO_MS");
+        if (ms && atoi(ms) > 0) duration = (REFERENCE_TIME)atoi(ms) * 10000;
+    }
     fprintf(stderr, "horizon audio: stream of %u Hz, %u ch: buffer of %u ms asked, %u ms given, period %u us\n",
             (UINT)params->fmt->nSamplesPerSec, params->fmt->nChannels, (UINT)(params->duration / 10000),
             (UINT)(duration / 10000), (UINT)(params->period / 10));
@@ -632,6 +640,10 @@ static NTSTATUS oss_create_stream(void *args)
         goto exit;
     }
 
+#ifdef __horizon__
+    fprintf(stderr, "horizon audio: [D] stream %p local_buffer %p size %lu flags %#x\n",
+            stream, stream->local_buffer, (unsigned long)size, (UINT)params->flags);
+#endif
     stream->share = params->share;
     stream->flags = params->flags;
     stream->oss_bufsize_bytes = 0;
@@ -912,6 +924,14 @@ static NTSTATUS oss_timer_loop(void *args)
         }
         if(stream->event)
             NtSetEvent(stream->event, NULL);
+#ifdef __horizon__
+        {
+            static unsigned int ticks;
+            if (ticks++ % 100 == 0)
+                fprintf(stderr, "horizon audio: [D] timer %u: playing %d held %u in_oss %u event %p\n", ticks,
+                        (int)stream->playing, (UINT)stream->held_frames, (UINT)stream->in_oss_frames, stream->event);
+        }
+#endif
         oss_unlock(stream);
 
         NtDelayExecution(FALSE, &delay);
@@ -976,7 +996,14 @@ static NTSTATUS oss_get_render_buffer(void *args)
     }
 
     silence_buffer(stream, *data, frames);
-
+#ifdef __horizon__
+    {
+        static unsigned int calls;
+        if (calls++ % 256 < 4)
+            fprintf(stderr, "horizon audio: [D] get %u: data %p frames %u offs %u held %u\n", calls,
+                    *data, frames, (UINT)stream->lcl_offs_frames, (UINT)stream->held_frames);
+    }
+#endif
     return oss_unlock_result(stream, &params->result, S_OK);
 }
 

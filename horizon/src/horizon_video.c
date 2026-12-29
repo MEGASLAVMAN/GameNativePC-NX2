@@ -108,18 +108,165 @@ static int hud_gpu_load(void)
     return load > 1000 ? 100 : load / 10;
 }
 
+/* 0.0.51: menu over the game. Capture button, or ZL + ZR + Minus. */
+static int kbm_on(void);
+static int kbm_game;
+static volatile int menu_open, menu_hold, menu_quit;
+#define MENU_W 468
+#define MENU_H 208
+static uint32_t menu_image[MENU_W * MENU_H];
+
+/* 5x7, A to Z */
+static const unsigned char menu_abc[26][7] =
+{
+    {0x0e,0x11,0x11,0x1f,0x11,0x11,0x11}, {0x1e,0x11,0x11,0x1e,0x11,0x11,0x1e},
+    {0x0e,0x11,0x10,0x10,0x10,0x11,0x0e}, {0x1e,0x11,0x11,0x11,0x11,0x11,0x1e},
+    {0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f}, {0x1f,0x10,0x10,0x1e,0x10,0x10,0x10},
+    {0x0e,0x11,0x10,0x17,0x11,0x11,0x0f}, {0x11,0x11,0x11,0x1f,0x11,0x11,0x11},
+    {0x0e,0x04,0x04,0x04,0x04,0x04,0x0e}, {0x07,0x02,0x02,0x02,0x02,0x12,0x0c},
+    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, {0x10,0x10,0x10,0x10,0x10,0x10,0x1f},
+    {0x11,0x1b,0x15,0x15,0x11,0x11,0x11}, {0x11,0x11,0x19,0x15,0x13,0x11,0x11},
+    {0x0e,0x11,0x11,0x11,0x11,0x11,0x0e}, {0x1e,0x11,0x11,0x1e,0x10,0x10,0x10},
+    {0x0e,0x11,0x11,0x11,0x15,0x12,0x0d}, {0x1e,0x11,0x11,0x1e,0x14,0x12,0x11},
+    {0x0f,0x10,0x10,0x0e,0x01,0x01,0x1e}, {0x1f,0x04,0x04,0x04,0x04,0x04,0x04},
+    {0x11,0x11,0x11,0x11,0x11,0x11,0x0e}, {0x11,0x11,0x11,0x11,0x11,0x0a,0x04},
+    {0x11,0x11,0x11,0x15,0x15,0x15,0x0a}, {0x11,0x11,0x0a,0x04,0x0a,0x11,0x11},
+    {0x11,0x11,0x11,0x0a,0x04,0x04,0x04}, {0x1f,0x01,0x02,0x04,0x08,0x10,0x1f},
+};
+
+static void menu_text( int x, int y, const char *s, uint32_t color )
+{
+    int gx, gy;
+    for (; *s && x + 15 <= MENU_W; s++, x += 18)
+    {
+        const unsigned char *g;
+        if (*s >= 'A' && *s <= 'Z') g = menu_abc[*s - 'A'];
+        else continue;
+        for (gy = 0; gy < 21; gy++)
+            for (gx = 0; gx < 15; gx++)
+                if (g[gy / 3] & (0x10 >> (gx / 3))) menu_image[(y + gy) * MENU_W + x + gx] = color;
+    }
+}
+
+static void menu_fill( int y, int h, uint32_t color )
+{
+    int i;
+    for (i = y * MENU_W; i < (y + h) * MENU_W; i++) menu_image[i] = color;
+}
+
+static int menu_english(void)
+{
+    static int en = -1;
+    if (en < 0)
+    {
+        FILE *f = fopen( "sdmc:/GameNativePC-NX2/wine/lang.txt", "r" );
+        en = f && fgetc( f ) == 'e';
+        if (f) fclose( f );
+    }
+    return en;
+}
+
+/* called once per present; *hud is the FPS counter switch. 1 while the menu is on screen */
+static int menu_update( int *hud )
+{
+    static int state, sel, combo_was;
+    static Event capture;
+    static PadState mpad;
+    static u64 last_toggle;
+    const u64 combo = HidNpadButton_ZL | HidNpadButton_ZR | HidNpadButton_Minus;
+    u64 held, down, now = armTicksToNs( armGetSystemTick() );
+    int toggle = 0, items, i, en;
+
+    if (!state)
+    {
+        Result rc = hidsysInitialize();
+        if (R_SUCCEEDED(rc)) hidsysActivateCaptureButton();
+        if (R_SUCCEEDED(rc)) rc = hidsysAcquireCaptureButtonEventHandle( &capture, false );
+        state = R_SUCCEEDED(rc) ? 1 : -1;
+        fprintf( stderr, "nro: [MENU] capture button rc=0x%x, ZL+ZR+Minus tambem abre\n", rc );
+        padInitializeDefault( &mpad );
+    }
+    padUpdate( &mpad );
+    held = padGetButtons( &mpad );
+    down = padGetButtonsDown( &mpad );
+    if (state > 0 && R_SUCCEEDED( eventWait( &capture, 0 ) ))
+    {
+        static int logged;
+        eventClear( &capture );
+        if (logged < 6) { logged++; fprintf( stderr, "nro: [MENU] capture pressed\n" ); }
+        toggle = 1;
+    }
+    if ((held & combo) == combo && !combo_was) toggle = 1;
+    combo_was = (held & combo) == combo;
+    /* the capture event also fires on release */
+    if (toggle && now - last_toggle > 700000000ull)
+    {
+        last_toggle = now;
+        menu_open = !menu_open;
+        menu_hold = 1;
+        sel = 0;
+    }
+    if (menu_hold && !menu_open && !held) menu_hold = 0;
+    if (!menu_open) return 0;
+
+    en = menu_english();
+    items = kbm_on() ? 4 : 3;
+    if (down & HidNpadButton_AnyUp) sel = (sel + items - 1) % items;
+    if (down & HidNpadButton_AnyDown) sel = (sel + 1) % items;
+    if (down & HidNpadButton_B) menu_open = 0;
+    if (down & HidNpadButton_A)
+    {
+        if (sel == 0) menu_open = 0;
+        else if (sel == 1) { menu_open = 0; menu_quit = 1; fprintf( stderr, "nro: [MENU] voltar ao menu do app\n" ); }
+        else if (sel == 2) *hud = !*hud;
+        else kbm_game = !kbm_game;
+    }
+
+    menu_fill( 0, MENU_H, 0xff181818u );
+    menu_text( 16, 10, "GAMENATIVEPC NX", 0xff909090u );
+    for (i = 0; i < items; i++)
+    {
+        const char *text = i == 0 ? (en ? "RESUME" : "CONTINUAR")
+                         : i == 1 ? (en ? "EXIT TO APP MENU" : "VOLTAR AO MENU DO APP")
+                         : i == 2 ? (*hud ? (en ? "COUNTER ON" : "CONTADOR LIGADO") : (en ? "COUNTER OFF" : "CONTADOR DESLIGADO"))
+                         : kbm_game ? (en ? "CONTROL GAME" : "CONTROLE JOGO") : (en ? "CONTROL MOUSE" : "CONTROLE MOUSE");
+        if (i == sel) menu_fill( 40 + i * 32, 30, 0xffe8e8e8u );
+        menu_text( 16, 45 + i * 32, text, i == sel ? 0xff101010u : 0xffe8e8e8u );
+    }
+    menu_text( 16, 178, en ? "A SELECT    B CLOSE" : "A ESCOLHE    B FECHA", 0xff909090u );
+    return 1;
+}
+
+int horizon_menu_quit_requested(void)
+{
+    if (!menu_quit) return 0;
+    menu_quit = 0;
+    return 1;
+}
+
+int horizon_gpu_load(void) { return hud_gpu_load(); }  /* 0.0.61: SG_MEDIR */
+
 int horizon_video_hud( const uint32_t **pixels, int *w, int *h )
 {
+    extern volatile unsigned int horizon_presents;
     static uint32_t image[HUD_W * HUD_H];
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static int on = -1, frames;
     static u64 last;
     u64 now, ns;
 
+    __atomic_add_fetch( &horizon_presents, 1, __ATOMIC_RELAXED );
     if (on < 0)
     {
         const char *e = getenv( "SG_HUD" );
         on = e && atoi( e ) > 0;
+    }
+    if (menu_update( &on ))
+    {
+        *pixels = menu_image;
+        *w = MENU_W;
+        *h = MENU_H;
+        return 1;
     }
     if (!on) return 0;
     pthread_mutex_lock( &lock );
@@ -1029,7 +1176,7 @@ static volatile int kbd_full_busy;
 static volatile int touch_mute;     /* ignore touches until the finger lifts (keyboard closing) */
 
 /* 0.0.43: SG_KBM=1 turns the pad into keyboard and mouse. Minus switches menu (arrow) and game mode. */
-static int kbm_game, kbm_touching;
+static int kbm_touching;
 static int kbm_on(void)
 {
     static int on = -1;
@@ -1055,7 +1202,7 @@ int horizon_input_look( int *dx, int *dy )
 
     last = now;
     *dx = *dy = 0;
-    if (!kbm_on() || !kbm_game) return 0;
+    if (!kbm_on() || !kbm_game || menu_open || menu_hold) return 0;
     if (sens < 0)
     {
         const char *e = getenv( "SG_SENS" );
@@ -1158,19 +1305,21 @@ int horizon_input_poll( int *x, int *y, int *buttons )
         if (cursor_visible && !kbd_hides_pad() && (padGetButtons( &pad ) & HidNpadButton_A)) b |= 1;
         if (padGetButtons( &pad ) & HidNpadButton_ZR) b |= 2;
     }
+    if (menu_open || menu_hold) b = 0;
     kbm_touching = touch.count > 0;
     if (kbm_on())
     {
         static int minus_was;
         u64 held = padGetButtons( &pad );
-        int minus = (held & HidNpadButton_Minus) && !(held & HidNpadButton_StickL);
+        int minus = (held & HidNpadButton_Minus) && !(held & HidNpadButton_StickL) &&
+                    !((held & HidNpadButton_ZL) && (held & HidNpadButton_ZR));
         if (minus && !minus_was)
         {
             kbm_game = !kbm_game;
             fprintf( stderr, "horizon input: modo %s\n", kbm_game ? "jogo" : "menu" );
         }
         minus_was = minus;
-        if (kbm_game && !kbm_touching)
+        if (kbm_game && !kbm_touching && !menu_open && !menu_hold)
             b = ((held & HidNpadButton_ZR) ? 1 : 0) | ((held & HidNpadButton_ZL) ? 2 : 0);
     }
     kbd_poll( padGetButtons( &pad ) );
@@ -1196,7 +1345,7 @@ int horizon_input_poll( int *x, int *y, int *buttons )
     }
     /* these are mouse clicks now, not Shift/Ctrl/Alt */
     if (nmouse_active) pad_held &= ~(u64)(HidNpadButton_L | HidNpadButton_R | HidNpadButton_ZL | HidNpadButton_ZR);
-    if (!pad_claimed && !nmouse_active && !(kbm_on() && kbm_game))
+    if (!pad_claimed && !nmouse_active && !(kbm_on() && kbm_game) && !menu_open && !menu_hold)
     {
         /* up to ~12 notches/s */
         HidAnalogStickState rs = padGetStickPos( &pad, 1 );
@@ -1481,7 +1630,7 @@ static void kbd_poll( u64 held )
 /* hide the pad while the keyboard is up, and the combo until released */
 static int kbd_hides_pad( void )
 {
-    return kbd_visible || kbd_full_busy || kbd_pad_hold;
+    return kbd_visible || kbd_full_busy || kbd_pad_hold || menu_open || menu_hold;
 }
 
 /* One key event per call: vks[0] != 0 is a key, else chars[0] is a character. *up: 0 press, 1 release.

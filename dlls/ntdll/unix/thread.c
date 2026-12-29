@@ -1749,7 +1749,11 @@ NTSTATUS WINAPI NtSuspendThread( HANDLE handle, ULONG *ret_count )
         /* x86 code stops at FEX's next block boundary (signal_arm64.c) */
         if (!NtQueryInformationThread( handle, ThreadBasicInformation, &info, sizeof(info), NULL ) &&
             info.TebBaseAddress && info.TebBaseAddress != NtCurrentTeb())
+        {
+            extern void hz_note_suspend( unsigned int target );
+            hz_note_suspend( HandleToULong( info.ClientId.UniqueThread ) );
             horizon_ring_suspend( info.TebBaseAddress );
+        }
         if (NtWaitForSingleObject( wait_handle, FALSE, &timeout ) == STATUS_TIMEOUT)
         {
             ERR( "thread %p did not reach a suspend point in 500 ms; going on\n", handle );
@@ -1782,6 +1786,14 @@ NTSTATUS WINAPI NtSuspendThread( HANDLE handle, ULONG *ret_count )
  */
 NTSTATUS WINAPI NtResumeThread( HANDLE handle, ULONG *count )
 {
+#ifdef __horizon__
+    extern int hz_log_sync_all;
+    static LONG noted;
+
+    if (hz_log_sync_all && InterlockedIncrement( &noted ) <= 100)  /* 0.0.55 */
+        fprintf( stderr, "susp: %04x retoma %p\n",
+                 (int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), handle );
+#endif
     unsigned int ret;
 
     SERVER_START_REQ( resume_thread )

@@ -42,7 +42,13 @@ static int mixer_volume = 100 | (100 << 8);
 static int thread_started, audout_ok;
 static volatile int stop_mixer;
 static Thread mix_thread;
-static unsigned long chunks, underruns;
+static unsigned long chunks, underruns, empty_chunks;
+
+/* 0.0.61: SG_MEDIR */
+void horizon_audio_stats( unsigned long *mixed, unsigned long *partial, unsigned long *empty )
+{
+    *mixed = chunks; *partial = underruns; *empty = empty_chunks;
+}
 
 static int frame_bytes( int fmt, int channels )
 {
@@ -123,6 +129,7 @@ static void mix_chunk( int16_t *out )
         active++;
         n = d->count < CHUNK_FRAMES ? d->count : CHUNK_FRAMES;
         if (n < CHUNK_FRAMES && n) underruns++;
+        if (!n) empty_chunks++;
         for (j = 0; j < (int)n; j++)
         {
             unsigned int k = (d->head + j) % FIFO_FRAMES;

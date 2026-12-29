@@ -20,6 +20,293 @@
 #define STBI_NO_FAILURE_STRINGS
 #include "stb_image.h"
 
+/* capa automatica: procura pelo nome do jogo na loja Steam e depois no catalogo da GOG
+ * (paginas publicas, sem login), por HTTPS com o certificado conferido (cacert.pem). */
+#include <sys/socket.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <ctype.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <mbedtls/version.h>
+#if MBEDTLS_VERSION_MAJOR >= 3
+#include <psa/crypto.h>
+#endif
+
+static int net_random( void *ctx, unsigned char *out, size_t len ) { randomGet( out, len ); return 0; }
+
+#define NET_MAX (4 * 1024 * 1024)
+
+static mbedtls_x509_crt net_ca;
+static int net_offline;
+
+static int net_send( void *ctx, const unsigned char *buf, size_t len )
+{
+    int r = send( *(int *)ctx, buf, len, 0 );
+    return r < 0 ? -1 : r;
+}
+
+static int net_recv( void *ctx, unsigned char *buf, size_t len )
+{
+    int r = recv( *(int *)ctx, buf, len, 0 );
+    return r < 0 ? -1 : r;
+}
+
+static int net_load_ca( const char *path )
+{
+    FILE *f = fopen( path, "rb" );
+    unsigned char *pem;
+    long size;
+    int ok = 0;
+
+    if (!f) return 0;
+    fseek( f, 0, SEEK_END );
+    size = ftell( f );
+    fseek( f, 0, SEEK_SET );
+    if (size > 0 && size < NET_MAX && (pem = malloc( size + 1 )))
+    {
+        if (fread( pem, 1, size, f ) == (size_t)size)
+        {
+            pem[size] = 0;
+            ok = mbedtls_x509_crt_parse( &net_ca, pem, size + 1 ) >= 0;
+        }
+        free( pem );
+    }
+    fclose( f );
+    return ok;
+}
+
+static int net_connect( const char *host )
+{
+    struct addrinfo hints = { 0 }, *list, *a;
+    struct timeval tv = { 8, 0 };
+    int fd = -1;
+
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo( host, "443", &hints, &list )) return -1;
+    for (a = list; a && fd < 0; a = a->ai_next)
+    {
+        if ((fd = socket( a->ai_family, a->ai_socktype, a->ai_protocol )) < 0) continue;
+        setsockopt( fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv) );
+        setsockopt( fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv) );
+        if (connect( fd, a->ai_addr, a->ai_addrlen )) { close( fd ); fd = -1; }
+    }
+    freeaddrinfo( list );
+    return fd;
+}
+
+/* GET https://host/path. Devolve o corpo (com 0 no fim) se a resposta for 200.
+ * *status recebe o codigo HTTP, ou 0 se nao deu para falar com o servidor. */
+static char *net_get( const char *url, int *size, int *status )
+{
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    char host[200], req[1024], *data = NULL, *body, *ret = NULL;
+    const char *path;
+    int fd, len = 0, cap = 0, r = 0, sent = 0, reqlen;
+
+    *status = 0;
+    if (strncmp( url, "https://", 8 ) || !(path = strchr( url + 8, '/' )) || path - url - 8 >= (int)sizeof(host)) return NULL;
+    memcpy( host, url + 8, path - url - 8 );
+    host[path - url - 8] = 0;
+    reqlen = snprintf( req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: GameNativePC-NX2\r\n"
+                       "Accept-Encoding: identity\r\nConnection: close\r\n\r\n", path, host );
+    if (reqlen >= (int)sizeof(req)) return NULL;
+    if ((fd = net_connect( host )) < 0) return NULL;
+
+    mbedtls_ssl_init( &ssl );
+    mbedtls_ssl_config_init( &conf );
+    if (mbedtls_ssl_config_defaults( &conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT )) goto done;
+    mbedtls_ssl_conf_authmode( &conf, MBEDTLS_SSL_VERIFY_REQUIRED );
+    mbedtls_ssl_conf_ca_chain( &conf, &net_ca, NULL );
+    mbedtls_ssl_conf_rng( &conf, net_random, NULL );
+    if (mbedtls_ssl_setup( &ssl, &conf ) || mbedtls_ssl_set_hostname( &ssl, host )) goto done;
+    mbedtls_ssl_set_bio( &ssl, &fd, net_send, net_recv, NULL );
+    if (mbedtls_ssl_handshake( &ssl )) goto done;
+    while (sent < reqlen)
+    {
+        if ((r = mbedtls_ssl_write( &ssl, (const unsigned char *)req + sent, reqlen - sent )) <= 0) goto done;
+        sent += r;
+    }
+    for (;;)
+    {
+        if (len + 4097 > cap)
+        {
+            char *more;
+            cap = cap ? cap * 2 : 65536;
+            if (cap > NET_MAX || !(more = realloc( data, cap ))) goto done;
+            data = more;
+        }
+        r = mbedtls_ssl_read( &ssl, (unsigned char *)data + len, cap - len - 1 );
+        if (r <= 0) break;
+        len += r;
+    }
+    if (!data || len < 12 || strncmp( data, "HTTP/1.", 7 )) goto done;
+    data[len] = 0;
+    *status = atoi( data + 9 );
+    if (*status != 200 || !(body = strstr( data, "\r\n\r\n" ))) goto done;
+    body += 4;
+    *size = len - (body - data);
+    {   /* resposta cortada no meio nao vale */
+        const char *h;
+        for (h = data; h < body - 4; h++)
+            if (!strncasecmp( h, "\r\nContent-Length:", 17 ) && atoi( h + 17 ) != *size) { *status = 0; goto done; }
+    }
+    memmove( data, body, *size );
+    data[*size] = 0;
+    ret = data;
+    data = NULL;
+done:
+    free( data );
+    mbedtls_ssl_free( &ssl );
+    mbedtls_ssl_config_free( &conf );
+    close( fd );
+    return ret;
+}
+
+/* so letras e numeros, minusculos */
+static void net_plain( const char *s, char *out, int size )
+{
+    int n = 0;
+    for (; *s && n < size - 1; s++) if (isalnum( (unsigned char)*s ) && !(*s & 0x80)) out[n++] = tolower( (unsigned char)*s );
+    out[n] = 0;
+}
+
+/* le uma string JSON (p aponta para depois da aspa) */
+static const char *net_string( const char *p, char *out, int size )
+{
+    int n = 0;
+    while (*p && *p != '"')
+    {
+        char c = *p++;
+        if (c == '\\' && *p)
+        {
+            c = *p++;
+            if (c == 'u')
+            {
+                unsigned u = 0;
+                sscanf( p, "%4x", &u );
+                for (int i = 0; i < 4 && *p; i++) p++;
+                if (u >= 128) continue;
+                c = u;
+            }
+        }
+        if (n < size - 1) out[n++] = c;
+    }
+    out[n] = 0;
+    return p;
+}
+
+/* 2: mesmo nome; 1: o resultado comeca pelo nome do jogo (subtitulo); 0: outro jogo */
+static int net_match( const char *game, const char *found )
+{
+    char a[96], b[160];
+    net_plain( game, a, sizeof(a) );
+    net_plain( found, b, sizeof(b) );
+    if (!a[0]) return 0;
+    if (!strcmp( a, b )) return 2;
+    if (strstr( b, "soundtrack" ) || strstr( b, "demo" )) return 0;
+    return strlen( a ) >= 5 && !strncmp( a, b, strlen( a ) );
+}
+
+static void net_query( const char *s, char *out, int size )
+{
+    int n = 0;
+    for (; *s && n < size - 4; s++)
+    {
+        if (isalnum( (unsigned char)*s )) out[n++] = *s;
+        else n += snprintf( out + n, 4, "%%%02X", (unsigned char)*s );
+    }
+    out[n] = 0;
+}
+
+/* "items":[{"type":"app","name":"X",...,"id":123,...}] */
+static int net_steam_id( const char *json, const char *game )
+{
+    const char *p = json;
+    int best = 0, rank = 0;
+
+    while ((p = strstr( p, "\"name\":\"" )))
+    {
+        char name[160];
+        const char *id, *next;
+        int m;
+
+        p = net_string( p + 8, name, sizeof(name) );
+        next = strstr( p, "\"name\":\"" );
+        id = strstr( p, "\"id\":" );
+        if (!id || (next && id > next)) continue;
+        if ((m = net_match( game, name )) > rank) { rank = m; best = atoi( id + 5 ); }
+    }
+    return best;
+}
+
+/* "products":[{...,"title":"X",...,"coverVertical":"https://..."}] em qualquer ordem */
+static int net_gog_cover( const char *json, const char *game, char *url, int size )
+{
+    const char *p = json;
+    int rank = 0;
+
+    while ((p = strstr( p, "\"coverVertical\":\"" )))
+    {
+        char link[400], title[160] = "";
+        const char *t, *next;
+        int m;
+
+        p = net_string( p + 17, link, sizeof(link) );
+        next = strstr( p, "\"coverVertical\":\"" );
+        t = strstr( p, "\"title\":\"" );
+        if (!t || (next && t > next)) continue;
+        net_string( t + 9, title, sizeof(title) );
+        if ((m = net_match( game, title )) > rank) { rank = m; snprintf( url, size, "%s", link ); }
+    }
+    return rank;
+}
+
+static int net_save( const char *url, const char *path, int *status )
+{
+    int size = 0, ok = 0;
+    char *img = net_get( url, &size, status );
+    FILE *f;
+
+    if (img && size > 1024 && (unsigned char)img[0] == 0xff && (unsigned char)img[1] == 0xd8 && (f = fopen( path, "wb" )))
+    {
+        ok = fwrite( img, 1, size, f ) == (size_t)size;
+        fclose( f );
+        if (!ok) remove( path );
+    }
+    free( img );
+    return ok;
+}
+
+/* 1: capa gravada; 0: a loja respondeu e nao tem; -1: sem rede ou erro, tentar outra vez */
+static int net_cover( const char *game, const char *path )
+{
+    char query[300], url[512], *json;
+    int size, status, id;
+
+    net_query( game, query, sizeof(query) );
+    snprintf( url, sizeof(url), "https://store.steampowered.com/api/storesearch/?term=%s&cc=us&l=english", query );
+    if (!(json = net_get( url, &size, &status ))) return -1;
+    id = net_steam_id( json, game );
+    free( json );
+    if (id > 0)
+    {
+        snprintf( url, sizeof(url), "https://cdn.cloudflare.steamstatic.com/steam/apps/%d/library_600x900.jpg", id );
+        if (net_save( url, path, &status )) return 1;
+        if (!status) return -1;
+    }
+    snprintf( url, sizeof(url), "https://catalog.gog.com/v1/catalog?query=like%%3A%s&limit=10&productType=in%%3Agame", query );
+    if (!(json = net_get( url, &size, &status ))) return -1;
+    id = net_gog_cover( json, game, url, sizeof(url) );
+    free( json );
+    if (!id) return 0;
+    if (net_save( url, path, &status )) return 1;
+    return status == 200 || status == 404 ? 0 : -1;
+}
+
+
 struct menu_game { char name[64], exe[512], cover[256], env[256]; u32 *pix; };
 
 static const u16 menu_font[95][24] = {
@@ -170,6 +457,10 @@ static const char *menu_tr( const char *s )
         {"A de novo para remover","Press A again to remove"},
         {"(os arquivos ficam)","(files are kept)"},
         {"Biblioteca","Library"},
+        {"Buscando a capa...","Looking for the cover..."},
+        {"Este jogo e de 32 bits","This is a 32-bit game"},
+        {"Por enquanto so rodam jogos de 64 bits.","Only 64-bit games run for now."},
+        {"A: voltar","A: back"},
         {"O jogo deu um erro","The game crashed"},
         {"O app parou de repente","The app stopped unexpectedly"},
         {"Se voce fechou pelo botao HOME, ignore.","If you closed it with HOME, ignore this."},
@@ -295,6 +586,62 @@ static void menu_find_cover( struct menu_game *g )
         if (!(slash = strrchr( path, '/' ))) return;
         snprintf( slash + 1, sizeof(path) - (slash + 1 - path), "%s", names[i] );
         if ((g->pix = menu_read_cover( path ))) return;
+    }
+}
+
+static void menu_begin( const char *title );
+static void menu_end( const char *help );
+
+/* jogos sem capa: busca pela internet e grava capa.jpg na pasta do jogo.
+ * capa.nao guarda o nome ja procurado sem resultado. */
+static void menu_fetch_covers( struct menu_game *games, int n )
+{
+    int i, net = 0, ca = 0;
+
+    for (i = 0; i < n && !net_offline; i++)
+    {
+        struct menu_game *g = &games[i];
+        char path[600], mark[600], old[64] = "", *slash;
+        FILE *f;
+        int r;
+
+        if (g->pix) continue;
+        snprintf( path, sizeof(path), "sdmc:%s", g->exe );
+        if (!(slash = strrchr( path, '/' ))) continue;
+        snprintf( mark, sizeof(mark), "%.*scapa.nao", (int)(slash + 1 - path), path );
+        snprintf( slash + 1, sizeof(path) - (slash + 1 - path), "capa.jpg" );
+        if ((f = fopen( mark, "r" )))
+        {
+            if (fgets( old, sizeof(old), f )) old[strcspn( old, "\r\n" )] = 0;
+            fclose( f );
+            if (!strcmp( old, g->name )) continue;
+        }
+        menu_begin( "GameNativePC NX2" );
+        menu_center( 320, "Buscando a capa...", 2, RGBA8_MAXALPHA( 102, 192, 244 ) );
+        menu_center( 390, g->name, 1, RGBA8_MAXALPHA( 255, 255, 255 ) );
+        menu_end( "" );
+        if (!net)
+        {
+            if (R_FAILED( socketInitializeDefault() )) { net_offline = 1; break; }
+            net = 1;
+#if MBEDTLS_VERSION_MAJOR >= 3
+            psa_crypto_init();
+#endif
+            mbedtls_x509_crt_init( &net_ca );
+            ca = net_load_ca( "sdmc:" WINE_DIR "/cacert.pem" ) || net_load_ca( "sdmc:/GameNativePC-NX2/cacert.pem" );
+            if (!ca) fprintf( stderr, "nro: capa: sem cacert.pem\n" );
+        }
+        if (!ca) break;
+        r = net_cover( g->name, path );
+        fprintf( stderr, "nro: capa de %s: %d\n", g->name, r );
+        if (r > 0) { remove( mark ); g->pix = menu_read_cover( path + 5 ); }
+        else if (!r && (f = fopen( mark, "w" ))) { fprintf( f, "%s\n", g->name ); fclose( f ); }
+        else if (r < 0) net_offline = 1;  /* nao insiste nesta abertura */
+    }
+    if (net)
+    {
+        mbedtls_x509_crt_free( &net_ca );
+        socketExit();
     }
 }
 
@@ -702,6 +1049,38 @@ static void menu_last_error(void)
     }
 }
 
+/* o motor so roda programas de 64 bits: 1 se o .exe for de 32 bits (cabecalho PE, i386) */
+static int menu_is_32bit( const char *exe )
+{
+    unsigned char h[64], pe[6];
+    char path[600];
+    FILE *f;
+    int r = 0;
+
+    /* com as DLLs de 32 bits no cartao o motor roda o jogo por WoW64 */
+    if ((f = fopen( "sdmc:" WINE_DIR "/lib/wine/i386-windows/ntdll.dll", "rb" ))) { fclose( f ); return 0; }
+    snprintf( path, sizeof(path), "sdmc:%s", exe );
+    if (!(f = fopen( path, "rb" ))) return 0;
+    if (fread( h, 1, 64, f ) == 64 && h[0] == 'M' && h[1] == 'Z' &&
+        !fseek( f, h[60] | h[61] << 8 | h[62] << 16 | (long)h[63] << 24, SEEK_SET ) && fread( pe, 1, 6, f ) == 6)
+        r = pe[0] == 'P' && pe[1] == 'E' && !pe[2] && !pe[3] && pe[4] == 0x4c && pe[5] == 0x01;
+    fclose( f );
+    return r;
+}
+
+static void menu_32bit_warning( const char *name )
+{
+    while (appletMainLoop())
+    {
+        if (menu_input() & (HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus)) break;
+        menu_begin( "GameNativePC NX2" );
+        menu_center( 250, "Este jogo e de 32 bits", 2, RGBA8_MAXALPHA( 255, 120, 100 ) );
+        menu_center( 330, name, 1, RGBA8_MAXALPHA( 255, 255, 255 ) );
+        menu_center( 390, "Por enquanto so rodam jogos de 64 bits.", 1, RGBA8_MAXALPHA( 199, 213, 224 ) );
+        menu_end( "A: voltar" );
+    }
+}
+
 /* Returns the program to run, NULL to leave the app. With no games.txt returns "" (run.txt decides). */
 static char *game_menu(void)
 {
@@ -725,6 +1104,7 @@ static char *game_menu(void)
     padInitializeDefault( &menu_pad );
     if ((f = fopen( "sdmc:" WINE_DIR "/lang.txt", "r" ))) { menu_en = fgetc( f ) == 'e'; fclose( f ); }
     menu_last_error();
+    menu_fetch_covers( games, n );
 
     while (appletMainLoop() && !start)
     {
@@ -738,11 +1118,17 @@ static char *game_menu(void)
         }
         if (n && (down & HidNpadButton_AnyLeft)) sel = (sel + n - 1) % n;
         if (n && (down & HidNpadButton_AnyRight)) sel = (sel + 1) % n;
-        if (n && (down & HidNpadButton_A)) { start = 1; continue; }
+        if (n && (down & HidNpadButton_A))
+        {
+            if (menu_is_32bit( games[sel].exe )) menu_32bit_warning( games[sel].name );
+            else start = 1;
+            continue;
+        }
         if ((down & HidNpadButton_X) && n < MENU_MAX && menu_add( &games[n] ))
         {
             sel = n++;
             menu_save_list( games, n );
+            menu_fetch_covers( games, n );
         }
         if (n && (down & HidNpadButton_Y))
         {
@@ -755,7 +1141,7 @@ static char *game_menu(void)
                 if (sel >= n) sel = 0;
                 renamed = 1;
             }
-            if (renamed) menu_save_list( games, n );
+            if (renamed) { menu_save_list( games, n ); menu_fetch_covers( games, n ); }
         }
 
         menu_begin( "GameNativePC NX2" );

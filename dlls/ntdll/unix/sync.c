@@ -3836,6 +3836,39 @@ NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEG
                 end = get_absolute_timeout( timeout );
         }
 
+#ifdef __horizon__
+        /* 0.0.61: SG_PAUSA=1 espera em fatias de 20 ms para a thread parar quando NtSuspendThread pede */
+        {
+            static int pausa = -1;
+            if (pausa < 0) { const char *e = getenv( "SG_PAUSA" ); pausa = e && e[0] == '1'; }
+            if (pausa)
+            {
+                while (!InterlockedExchange( futex, 0 ))
+                {
+                    struct timespec slice;
+                    LONGLONG wait = 200000;
+                    BOOL last = FALSE;
+
+                    if (timeout)
+                    {
+                        LONGLONG left = update_timeout( end );
+                        if (left <= wait) { wait = left; last = TRUE; }
+                    }
+                    slice.tv_sec = 0;
+                    slice.tv_nsec = wait * 100;
+                    ret = futex_wait( futex, 0, &slice );
+                    if (!timeout || timeout->QuadPart) waited = TRUE;
+                    if (ret == -1 && errno == ETIMEDOUT)
+                    {
+                        if (last) return STATUS_TIMEOUT;
+                        horizon_suspend_in_syscall( TRUE );
+                    }
+                }
+                if (alert_simulate_sched_quantum && waited) usleep(0);
+                return STATUS_ALERTED;
+            }
+        }
+#endif
         while (!InterlockedExchange( futex, 0 ))
         {
             if (timeout)

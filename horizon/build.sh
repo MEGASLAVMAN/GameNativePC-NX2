@@ -175,7 +175,7 @@ stage_horizon() {
     for f in "$ROOT"/src/*.c; do
         aarch64-none-elf-gcc -mcpu=cortex-a78c+crypto -mtp=soft -O2 -g -fPIC -ftls-model=initial-exec -Wall \
             -D__SWITCH__ -D__SWITCH2__ -I"$ROOT/hzposix/include" -isystem "$DEVKITPRO/libounce/include" \
-            -isystem "$DEVKITPRO/portlibs/switch2/include" -isystem "$DEVKITPRO/portlibs/switch/include/freetype2" \
+            -isystem "$DEVKITPRO/portlibs/switch2/include" -isystem "$DEVKITPRO/portlibs/switch/include/freetype2" -isystem "$DEVKITPRO/portlibs/switch/include" \
             -c "$f" -o "$OUT/horizon/$(basename "${f%.c}").o" || ok=1
     done
     return $ok
@@ -470,13 +470,13 @@ stage_nro() {
     # report-all: in a PIE an unresolved symbol would silently become a dynamic import.
     # -fPIE picks the pic multilib of newlib/libstdc++, else -z text fails.
     aarch64-none-elf-g++ -specs="$DEVKITPRO/libounce/switch.specs" $cpu -fPIE -g -Wl,--gc-sections \
-        -Wl,--unresolved-symbols=report-all -Wl,--wrap=pthread_create -Wl,--wrap=_write_r -Wl,--wrap=condvarWaitTimeout -Wl,--wrap=__nx_gpu_exit -Wl,--wrap=__nx_win_exit -Wl,-Map,"$d/wine.map" -o "$d/wine.elf" \
+        -Wl,--unresolved-symbols=report-all -Wl,--wrap=pthread_create -Wl,--wrap=_write_r -Wl,--wrap=condvarWaitTimeout -Wl,--wrap=abort -Wl,--wrap=exit -Wl,--wrap=diagAbortWithResult -Wl,--wrap=svcBreak -Wl,--wrap=svcExitProcess -Wl,--wrap=__nx_gpu_exit -Wl,--wrap=__nx_win_exit -Wl,--wrap=stat -Wl,--wrap=lstat -Wl,--wrap=unlink -Wl,--wrap=remove -Wl,--wrap=rename -Wl,--wrap=mkdir -Wl,--wrap=rmdir -Wl,--wrap=horizon_open -Wl,--wrap=horizon_read -Wl,--wrap=horizon_pread -Wl,-Map,"$d/wine.map" -o "$d/wine.elf" \
         "$OUT"/obj/dlls/ntdll/unix/*.o "$d/server.o" "$d/win32u.o" "$d/winevulkan.o" "$d/opengl32.o" "$d/wineoss.o" "$d/winegstreamer.o" "$d/ws2_32_unix.o" "$d/dnsapi_unix.o" "$d/nsiproxy_unix.o" "$d/crypt32_unix.o" "$d/bcrypt_unix.o" "$d/secur32_unix.o" "$OUT"/horizon/*.o "$OUT/fex/FEXUnixLibHorizonJit.o" \
         "$hz" "$ROOT/relocgen/build/switch2/librelocgen.a" -Wl,--start-group $gstlibs "$DEVKITPRO"/portlibs/switch/lib/libfreetype.a "$DEVKITPRO"/portlibs/switch/lib/libharfbuzz.a \
         "$DEVKITPRO"/portlibs/switch/lib/libpng16.a "$DEVKITPRO"/portlibs/switch/lib/libbz2.a "$DEVKITPRO"/portlibs/switch/lib/libz.a         "$DEVKITPRO"/portlibs/switch/lib/libmbedtls.a "$DEVKITPRO"/portlibs/switch/lib/libmbedx509.a "$DEVKITPRO"/portlibs/switch/lib/libmbedcrypto.a -Wl,--end-group \
         -L"$DEVKITPRO/portlibs/switch2/lib" -L"$DEVKITPRO/libounce/lib" "$d/libouncevk_hz.a" -lstdc++ "$d/kaihen-jit.o" "$d/ounce_malloc.o" -lounce -lm \
         >"$LOGS/nro.log" 2>&1 || { grep -E 'undefined reference|multiple definition|error' "$LOGS/nro.log" | sort -u | head -40; return 1; }
-    nacptool --create "GameNativePC NX2" MEGASLAVMAN 0.0.49 "$d/wine.nacp" >>"$LOGS/nro.log" 2>&1 &&
+    nacptool --create "GameNativePC NX2" MEGASLAVMAN 0.0.61 "$d/wine.nacp" >>"$LOGS/nro.log" 2>&1 &&
         elf2nro "$d/wine.elf" "$d/wine.nro" --nacp="$d/wine.nacp" $([ -f "$ROOT/icon.jpg" ] && echo --icon="$ROOT/icon.jpg") >>"$LOGS/nro.log" 2>&1 ||
         { tail -20 "$LOGS/nro.log"; return 1; }
     echo "nro: $d/wine.nro ($(stat -c %s "$d/wine.nro") bytes)"

@@ -352,6 +352,9 @@ static int heap_restore(void)
     return 0;
 }
 
+/* 0.0.59: para sair antes de a regiao lazy existir */
+int hzb_heap_restore(void) { return heap_restore(); }
+
 static uintptr_t heap_top_lo, heap_top_hi; /* heap pages handed out past malloc's end */
 
 static void *heap_top_alloc(size_t size)
