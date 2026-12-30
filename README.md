@@ -83,7 +83,7 @@ Games, covers, DXVK and Steam files are not included.
 - Wine (Valve's Proton 11.0 branch). See `AUTHORS` and `README.wine.md`.
 - [stb_image](https://github.com/nothings/stb) by Sean Barrett and contributors (public domain or MIT).
 - License: LGPL 2.1 or later (`LICENSE`). Modified in December 2026.
-- Build instructions: `horizon/README.md`. You may add your own icon as `horizon/icon.jpg`.
+- Build instructions: `horizon/README.md` (32-bit games: `horizon/build-fex-wow64.sh`). You may add your own icon as `horizon/icon.jpg`.
 
 Unofficial project, not affiliated with GameNative, Valve/Steam or Nintendo.
 
@@ -168,6 +168,6 @@ Jogos, capas, DXVK e arquivos da Steam não acompanham o projeto.
 - Wine (ramo Proton 11.0 da Valve). Veja `AUTHORS` e `README.wine.md`.
 - [stb_image](https://github.com/nothings/stb), de Sean Barrett e colaboradores (domínio público ou MIT).
 - Licença LGPL 2.1 ou posterior (`LICENSE`). Modificado em dezembro de 2026.
-- Como compilar: `horizon/README.md`. Um ícone próprio pode ficar em `horizon/icon.jpg`.
+- Como compilar: `horizon/README.md` (jogos de 32 bits: `horizon/build-fex-wow64.sh`). Um ícone próprio pode ficar em `horizon/icon.jpg`.
 
 Projeto não oficial, sem ligação com GameNative, Valve/Steam ou Nintendo.

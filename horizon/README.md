@@ -47,8 +47,22 @@ horizon/build.sh audio gst nro
 ```
 
 The result is `horizon/build/wine-horizon/nro/wine.nro` and the DLLs in `horizon/build/wine-horizon/pe-obj`. Stage `sd` puts
-both in an SD card layout. Not in this repository yet: the builds of FEX's DLLs and of DXVK, which that layout takes from
-`horizon/build/`.
+both in an SD card layout. The FEX DLLs and the
+32-bit files have their own script, run in the same container:
+
+### FEX and 32-bit programs
+
+```sh
+bash horizon/build-fex-wow64.sh
+```
+
+It builds `libarm64ecfex.dll` (64-bit x86) and `libwow64fex.dll` (32-bit x86), configures the Wine DLLs with i386 support in
+`horizon/build/wine-horizon/pe-wow`, and runs stage `sd`.
+
+DXVK is not built here. For 32-bit games, take the `x32` folder of the official
+[DXVK 3.2.1 release](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1) and copy its DLLs to
+`horizon/build/dxvk-i386/install/i386-windows/` before running the script; stage `sd` puts them in the prefix's
+`syswow64`. For 64-bit games the `x64` DLLs go next to the game's `.exe`.
 
 ## How it works
 
