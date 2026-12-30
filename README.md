@@ -30,6 +30,12 @@ Notes for Venba: it needs the 32-bit Wine files (not in the published release ye
 
 FATE running on Switch 2, with the FPS, GPU and memory counter at the top. The game belongs to its developer and is not included.
 
+![Venba - options menu on Switch 2](docs/venba-menu.jpg)
+
+![Venba - first scene on Switch 2](docs/venba-jogo.jpg)
+
+Venba running on Switch 2: options menu and first scene. The game belongs to its developer and is not included.
+
 Notes for FATE: the manual adjustments are not part of the app yet (a relocation list for `Fate.exe`, the NX_COMPAT flag on some of the game files, and a per-game `.env`). Keep `SG_GRAVAR` off: the step recorder writes to the SD card on every system call and makes the game very slow.
 
 #### 0.0.68
@@ -108,6 +114,12 @@ Notas do Venba: precisa dos arquivos de 32 bits do Wine (ainda não estão no re
 ![FATE: The Traitor Soul - Switch 2](docs/fate-fps.jpg)
 
 FATE rodando no Switch 2, com o contador de FPS, GPU e memória no topo. O jogo pertence ao seu desenvolvedor e não acompanha o projeto.
+
+![Venba - menu de opções no Switch 2](docs/venba-menu.jpg)
+
+![Venba - primeira cena no Switch 2](docs/venba-jogo.jpg)
+
+Venba rodando no Switch 2: menu de opções e primeira cena. O jogo pertence ao seu desenvolvedor e não acompanha o projeto.
 
 Notas do FATE: os ajustes manuais ainda não fazem parte do app (uma lista de relocação para o `Fate.exe`, a marca NX_COMPAT em alguns arquivos do jogo e um `.env` próprio). Deixe o `SG_GRAVAR` desligado: o gravador de passos escreve no cartão a cada chamada de sistema e deixa o jogo muito lento.
 
