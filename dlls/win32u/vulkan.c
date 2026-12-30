@@ -4333,10 +4333,28 @@ static VkResult queue_present( VkQueue client_queue, const VkPresentInfoKHR *cli
     {
         hz_draw_cursor( queue, swapchain_from_handle( client_swapchains[0] ), present_info, &pool );
         hz_draw_hud( queue, swapchain_from_handle( client_swapchains[0] ), present_info, &pool );
-        if (horizon_menu_quit_requested())
         {
-            NtTerminateProcess( 0, 0 );
-            NtTerminateProcess( NtCurrentProcess(), 0 );
+            static ULONG asked_at;
+            int again = horizon_menu_quit_requested(), force = 0;
+
+            if (again && !asked_at)
+            {
+                HWND hwnd = swapchain_from_handle( client_swapchains[0] )->surface->hwnd;
+                HWND top = NtUserGetAncestor( hwnd, GA_ROOT );
+
+                asked_at = NtGetTickCount() | 1;
+                if (!NtUserPostMessage( top ? top : hwnd, WM_CLOSE, 0, 0 )) force = 1;
+                ERR( "horizon: menu: pedido de fechar enviado a janela %p%s\n", top ? top : hwnd,
+                     force ? " (falhou)" : "" );
+            }
+            else if (asked_at && (again || NtGetTickCount() - asked_at > 10000)) force = 1;
+
+            if (force)
+            {
+                ERR( "horizon: menu: o jogo nao fechou, forcando a saida\n" );
+                NtTerminateProcess( 0, 0 );
+                NtTerminateProcess( NtCurrentProcess(), 0 );
+            }
         }
     }
 #endif

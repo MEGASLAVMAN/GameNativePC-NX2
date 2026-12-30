@@ -111,7 +111,7 @@ static int hud_gpu_load(void)
 /* 0.0.51: menu over the game. Capture button, or ZL + ZR + Minus. */
 static int kbm_on(void);
 static int kbm_game;
-static volatile int menu_open, menu_hold, menu_quit;
+static volatile int menu_open, menu_hold, menu_quit, menu_closing;
 #define MENU_W 468
 #define MENU_H 208
 static uint32_t menu_image[MENU_W * MENU_H];
@@ -217,7 +217,7 @@ static int menu_update( int *hud )
     if (down & HidNpadButton_A)
     {
         if (sel == 0) menu_open = 0;
-        else if (sel == 1) { menu_open = 0; menu_quit = 1; fprintf( stderr, "nro: [MENU] voltar ao menu do app\n" ); }
+        else if (sel == 1) { menu_open = 0; menu_quit = 1; menu_closing = 1; fprintf( stderr, "nro: [MENU] voltar ao menu do app\n" ); }
         else if (sel == 2) *hud = !*hud;
         else kbm_game = !kbm_game;
     }
@@ -236,6 +236,8 @@ static int menu_update( int *hud )
     menu_text( 16, 178, en ? "A SELECT    B CLOSE" : "A ESCOLHE    B FECHA", 0xff909090u );
     return 1;
 }
+
+int horizon_menu_closing(void) { return menu_closing; }
 
 int horizon_menu_quit_requested(void)
 {

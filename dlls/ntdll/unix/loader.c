@@ -754,6 +754,7 @@ struct hzw
     ULONG64 handles[4];
     unsigned long calls, seen;
     int inside, pos;
+    ULONG_PTR start; /* 0.0.64 */
     struct { const char *name; ULONG_PTR a0, ret; unsigned int id; } ring[HZW_RING];
 };
 static struct hzw hzw[HZW_SLOTS];
@@ -761,6 +762,135 @@ static struct hzw hzw[HZW_SLOTS];
 extern unsigned int hz_alert_count[4096], hz_alert_from[4096];
 
 extern volatile unsigned long long hz_fault_info[];
+
+/* 0.0.64: ficha dos objetos (SG_ESPERA=1). Sem trava: e diagnostico, uma corrida rara so troca uma linha. */
+#define HZO_SLOTS 16384
+struct hzo
+{
+    unsigned int pid, maker, signaler, signals, resets, closed, extra;
+    ULONG_PTR h, start;
+    const char *kind, *how;
+    unsigned long long made_ms, signal_ms;
+};
+static struct hzo hzo[HZO_SLOTS];
+static int hzo_on;
+
+static unsigned long long hzo_ms(void)
+{
+    struct timespec t;
+    clock_gettime( CLOCK_MONOTONIC, &t );
+    return t.tv_sec * 1000ull + t.tv_nsec / 1000000;
+}
+
+static struct hzo *hzo_get( unsigned int pid, ULONG_PTR h )
+{
+    struct hzo *o = &hzo[(((unsigned int)h >> 2) + pid * 521u) % HZO_SLOTS];
+    if (o->h != h || o->pid != pid)
+    {
+        memset( o, 0, sizeof(*o) );
+        o->h = h;
+        o->pid = pid;
+    }
+    return o;
+}
+
+static void hzo_signal( struct hzw *w, ULONG_PTR h, const char *how )
+{
+    struct hzo *o;
+    if (!h || (LONG_PTR)h < 0) return;
+    o = hzo_get( w->pid, h );
+    o->signaler = w->tid;
+    o->how = how;
+    o->signal_ms = hzo_ms();
+    o->signals++;
+}
+
+static void hzo_enter( struct hzw *w, ULONG_PTR *args, unsigned int n )
+{
+    const char *s = w->name;
+    if (!s) return;
+    w->start = (!strcmp( s, "NtCreateThreadEx" ) && n > 4) ? args[4] : 0;
+    if (!strncmp( s, "NtSetEvent", 10 ) || !strcmp( s, "NtPulseEvent" ) || !strcmp( s, "NtReleaseSemaphore" ) ||
+        !strcmp( s, "NtReleaseMutant" ) || !strcmp( s, "NtSignalAndWaitForSingleObject" ))
+        hzo_signal( w, w->arg[0], s );
+    else if (!strcmp( s, "NtResetEvent" ) || !strcmp( s, "NtClearEvent" ))
+        hzo_get( w->pid, w->arg[0] )->resets++;
+    else if (!strcmp( s, "NtReadFile" ) || !strcmp( s, "NtWriteFile" ) || !strcmp( s, "NtDeviceIoControlFile" ) ||
+             !strcmp( s, "NtFsControlFile" ) || !strcmp( s, "NtNotifyChangeKey" ))
+        hzo_signal( w, w->arg[1], s );  /* evento de conclusao do pedido */
+    else if (!strcmp( s, "NtClose" ))
+        hzo_get( w->pid, w->arg[0] )->closed = 1;
+}
+
+static void hzo_leave( struct hzw *w, ULONG_PTR ret )
+{
+    const char *s = w->name;
+    struct hzo *o;
+    ULONG_PTR h;
+
+    if (!s || ret) return;
+    if (!strcmp( s, "NtDuplicateObject" ))
+    {
+        struct hzo copy;
+        if (w->arg[3] < 0x10000 || !(h = *(ULONG_PTR *)w->arg[3])) return;
+        copy = *hzo_get( w->pid, w->arg[1] );
+        o = hzo_get( w->pid, h );
+        *o = copy;
+        o->h = h;
+        o->closed = 0;
+        return;
+    }
+    {
+        /* so chamadas em que arg0 e o ponteiro onde o handle novo foi escrito */
+        static const char *const made[] = { "NtCreateEvent", "NtOpenEvent", "NtCreateSemaphore", "NtOpenSemaphore",
+            "NtCreateMutant", "NtOpenMutant", "NtCreateThreadEx", "NtCreateTimer", "NtOpenTimer",
+            "NtCreateIoCompletion", "NtCreateFile", "NtOpenFile", "NtCreateKeyedEvent", "NtCreateUserProcess" };
+        unsigned int k;
+        for (k = 0; k < sizeof(made) / sizeof(made[0]); k++) if (!strcmp( s, made[k] )) break;
+        if (k == sizeof(made) / sizeof(made[0])) return;
+    }
+    if (w->arg[0] < 0x10000 || w->arg[0] > (ULONG_PTR)-0x10000 || !(h = *(ULONG_PTR *)w->arg[0])) return;
+    o = hzo_get( w->pid, h );
+    memset( o, 0, sizeof(*o) );
+    o->h = h;
+    o->pid = w->pid;
+    o->kind = s;
+    o->maker = w->tid;
+    o->made_ms = hzo_ms();
+    o->start = w->start;
+    o->extra = (unsigned int)w->arg[3];
+}
+
+static void hzo_describe( FILE *f, unsigned int pid, ULONG_PTR h )
+{
+    struct hzo *o = &hzo[(((unsigned int)h >> 2) + pid * 521u) % HZO_SLOTS];
+    unsigned long long now = hzo_ms();
+    unsigned int i, others = 0;
+
+    if (!h) return;
+    if (o->h != h || o->pid != pid)
+    {
+        fprintf( f, "    objeto %llx: sem registro\n", (unsigned long long)h );
+        return;
+    }
+    fprintf( f, "    objeto %llx: %s", (unsigned long long)h, o->kind ? o->kind : "criacao nao vista" );
+    if (o->kind) fprintf( f, " por %04x ha %llu ms (arg3 %u, inicio %llx)", o->maker, now - o->made_ms, o->extra,
+                          (unsigned long long)o->start );
+    if (o->signals) fprintf( f, " | sinalizado %u vezes, ultimo por %04x (%s) ha %llu ms", o->signals, o->signaler,
+                             o->how ? o->how : "?", now - o->signal_ms );
+    else fprintf( f, " | NUNCA sinalizado por chamada de sistema" );
+    fprintf( f, " | resets %u%s\n", o->resets, o->closed ? " | handle FECHADO" : "" );
+    for (i = 0; i < HZW_SLOTS; i++)
+    {
+        struct hzw *t = &hzw[i];
+        if (!t->tid || t->pid != pid) continue;
+        if (t->tid == o->maker || t->tid == o->signaler)
+            fprintf( f, "      %04x (%s) agora: %s %s\n", t->tid, t->tid == o->maker ? "criador" : "sinalizador",
+                     t->inside ? "dentro de" : "fora, depois de", t->name ? t->name : "?" );
+        if (t->inside && t->name && strstr( t->name, "WaitFor" ) && !strstr( t->name, "Alert" ) && t->arg[0] == h) others++;
+    }
+    fprintf( f, "      threads esperando este objeto: %u\n", others );
+}
 
 static void *hzw_main( void *arg )
 {
@@ -829,6 +959,13 @@ static void *hzw_main( void *arg )
                     fprintf( f, "    %s %x a0=%lx ret=%lx\n", w->ring[k].name ? w->ring[k].name : "?", w->ring[k].id,
                              (unsigned long)w->ring[k].a0, (unsigned long)w->ring[k].ret );
             }
+            if (hzo_on && w->inside && w->name && strstr( w->name, "WaitFor" ) && !strstr( w->name, "Alert" ) &&
+                !strstr( w->name, "Keyed" ))
+            {
+                if (strstr( w->name, "Multiple" ))
+                    for (j = 0; j < 4; j++) hzo_describe( f, w->pid, (ULONG_PTR)w->handles[j] );
+                else hzo_describe( f, w->pid, strstr( w->name, "SignalAndWait" ) ? w->arg[1] : w->arg[0] );
+            }
             if (w->name && !strstr( w->name, "TerminateThread" )) hz_host_where( w->thread, f );
             fflush( f );
         }
@@ -840,6 +977,10 @@ static void *hzw_main( void *arg )
 static void hzw_start(void)
 {
     pthread_t thread;
+    const char *e = getenv( "SG_ESPERA" );
+
+    hzo_on = e && e[0] == '1';
+    if (hzo_on) fprintf( stderr, "nro: espera: ligado, fichas dos objetos em travas.txt\n" );
     if (!pthread_create( &thread, NULL, hzw_main, NULL )) pthread_detach( thread );
 }
 
@@ -915,6 +1056,7 @@ static void hz_watch_enter( UINT id, const char *name, ULONG_PTR *args, ULONG le
     }
     w->calls++;
     w->inside = 1;
+    if (hzo_on) hzo_enter( w, args, n );
 }
 
 static void hz_watch_leave( ULONG_PTR retval )
@@ -922,6 +1064,7 @@ static void hz_watch_leave( ULONG_PTR retval )
     struct hzw *w = hzw_slot();
     int k = w->pos;
 
+    if (hzo_on) hzo_leave( w, retval );
     w->ring[k].name = w->name;
     w->ring[k].id = w->id;
     w->ring[k].a0 = w->arg[0];

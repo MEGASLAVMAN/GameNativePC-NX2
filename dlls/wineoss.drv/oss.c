@@ -66,6 +66,8 @@ struct oss_stream
     INT32 getbuf_last; /* <0 when using tmp_buffer */
 #ifdef __horizon__
     UINT32 max_block;
+    BYTE *hz_end, *hz_tmp_end; /* 0.0.62 */
+    SIZE_T hz_room, hz_tmp_room;
 #endif
 
     pthread_mutex_t lock;
@@ -86,6 +88,23 @@ static REFERENCE_TIME stream_duration(REFERENCE_TIME duration, REFERENCE_TIME pe
 {
     static const REFERENCE_TIME min_duration = 600000;
     return duration != 3 * period && duration < min_duration ? min_duration : duration;
+}
+#endif
+
+#ifdef __horizon__
+extern int horizon_audiodiag;
+extern void horizon_audio_nota( const char *fmt, ... );
+
+/* 0.0.62: a sobra depois do que o jogo pode escrever fica com 0xA5; se mudou, o jogo passou do fim */
+static void hz_guard_check( const char *nome, BYTE *fim, SIZE_T folga )
+{
+    SIZE_T i, ultimo = 0, n = 0;
+    if (!horizon_audiodiag || !fim) return;
+    for (i = 0; i < folga; i++) if (fim[i] != 0xa5) { ultimo = i; n++; }
+    if (!n) return;
+    horizon_audio_nota( "ESTOURO %s: %lu bytes mudados, ate +%lu do fim", nome, (unsigned long)n, (unsigned long)ultimo );
+    fprintf( stderr, "nro: audiodiag: ESTOURO %s: %lu bytes, ate +%lu\n", nome, (unsigned long)n, (unsigned long)ultimo );
+    memset( fim, 0xa5, folga );
 }
 #endif
 
@@ -629,11 +648,17 @@ static NTSTATUS oss_create_stream(void *args)
     fprintf(stderr, "horizon audio: stream of %u Hz, %u ch: buffer of %u ms asked, %u ms given, period %u us\n",
             (UINT)params->fmt->nSamplesPerSec, params->fmt->nChannels, (UINT)(params->duration / 10000),
             (UINT)(duration / 10000), (UINT)(params->period / 10));
+    fprintf(stderr, "horizon audio: formato pedido: tag %#x, %u bits, bloco %u, %s\n", params->fmt->wFormatTag,
+            params->fmt->wBitsPerSample, params->fmt->nBlockAlign,
+            get_oss_format(params->fmt) == AFMT_FLOAT ? "float" : "inteiro");
 #endif
     stream->bufsize_frames = muldiv(duration, params->fmt->nSamplesPerSec, 10000000);
     if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
         stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
     size = stream->bufsize_frames * params->fmt->nBlockAlign;
+#ifdef __horizon__
+    if (horizon_audiodiag) size += 0x1000;
+#endif
     if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
                                &size, MEM_COMMIT, PAGE_READWRITE)){
         params->result = E_OUTOFMEMORY;
@@ -643,6 +668,20 @@ static NTSTATUS oss_create_stream(void *args)
 #ifdef __horizon__
     fprintf(stderr, "horizon audio: [D] stream %p local_buffer %p size %lu flags %#x\n",
             stream, stream->local_buffer, (unsigned long)size, (UINT)params->flags);
+#endif
+#ifdef __horizon__
+    if (horizon_audiodiag)
+    {
+        SIZE_T used = stream->bufsize_frames * params->fmt->nBlockAlign;
+        stream->hz_end = stream->local_buffer + used;
+        stream->hz_room = size - used;
+        memset( stream->hz_end, 0xa5, stream->hz_room );
+        horizon_audio_nota( "criar %p: %u Hz %u ch %u bits tag %x bloco %u, buffer %u quadros, periodo %u, flags %x, modo %d",
+                            stream, (UINT)params->fmt->nSamplesPerSec, params->fmt->nChannels, params->fmt->wBitsPerSample,
+                            params->fmt->wFormatTag, params->fmt->nBlockAlign, stream->bufsize_frames,
+                            stream->period_frames, (UINT)params->flags, (int)params->share );
+        horizon_audio_nota( "buffer %p ate %p folga %lu", stream->local_buffer, stream->hz_end, (unsigned long)stream->hz_room );
+    }
 #endif
     stream->share = params->share;
     stream->flags = params->flags;
@@ -678,6 +717,9 @@ static NTSTATUS oss_release_stream(void *args)
         NtClose(params->timer_thread);
     }
 
+#ifdef __horizon__
+    horizon_audio_nota( "soltar %p", stream );
+#endif
     close(stream->fd);
     if(stream->local_buffer){
         size = 0;
@@ -709,6 +751,9 @@ static NTSTATUS oss_start(void *args)
         return oss_unlock_result(stream, &params->result, AUDCLNT_E_NOT_STOPPED);
 
     stream->playing = TRUE;
+#ifdef __horizon__
+    horizon_audio_nota( "start %p evento %p", stream, stream->event );
+#endif
 
     return oss_unlock_result(stream, &params->result, S_OK);
 }
@@ -725,6 +770,9 @@ static NTSTATUS oss_stop(void *args)
 
     stream->playing = FALSE;
     stream->in_oss_frames = 0;
+#ifdef __horizon__
+    horizon_audio_nota( "stop %p", stream );
+#endif
 
     return oss_unlock_result(stream, &params->result, S_OK);
 }
@@ -841,7 +889,14 @@ static void oss_write_data(struct oss_stream *stream)
     if(stream->mute)
         silence_buffer(stream, buf, to_write_frames);
 
+#ifdef __horizon__
+    horizon_audio_nota( "saida %p: %lu quadros de %u, held %u in_oss %u", stream, (unsigned long)to_write_frames,
+                        write_offs_frames, (UINT)stream->held_frames, (UINT)stream->in_oss_frames );
+#endif
     written_bytes = write(stream->fd, buf, to_write_bytes);
+#ifdef __horizon__
+    horizon_audio_nota( "saida %p: ok %ld bytes", stream, (long)written_bytes );
+#endif
     if(written_bytes < 0){
         /* EAGAIN is OSS buffer full, log that too */
         WARN("write failed: %d (%s)\n", errno, strerror(errno));
@@ -981,12 +1036,23 @@ static NTSTATUS oss_get_render_buffer(void *args)
                 stream->tmp_buffer = NULL;
             }
             size = frames * stream->fmt->nBlockAlign;
+#ifdef __horizon__
+            if (horizon_audiodiag) size += 0x1000;
+#endif
             if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->tmp_buffer, zero_bits,
                                        &size, MEM_COMMIT, PAGE_READWRITE)){
                 stream->tmp_buffer_frames = 0;
                 return oss_unlock_result(stream, &params->result, E_OUTOFMEMORY);
             }
             stream->tmp_buffer_frames = frames;
+#ifdef __horizon__
+            if (horizon_audiodiag)
+            {
+                stream->hz_tmp_end = stream->tmp_buffer + frames * stream->fmt->nBlockAlign;
+                stream->hz_tmp_room = size - frames * stream->fmt->nBlockAlign;
+                memset( stream->hz_tmp_end, 0xa5, stream->hz_tmp_room );
+            }
+#endif
         }
         *data = stream->tmp_buffer;
         stream->getbuf_last = -frames;
@@ -995,6 +1061,10 @@ static NTSTATUS oss_get_render_buffer(void *args)
         stream->getbuf_last = frames;
     }
 
+#ifdef __horizon__
+    horizon_audio_nota( "pegar %p: %u quadros em %p%s, offs %u held %u", stream, frames, *data,
+                        stream->getbuf_last < 0 ? " (tmp)" : "", (UINT)stream->lcl_offs_frames, (UINT)stream->held_frames );
+#endif
     silence_buffer(stream, *data, frames);
 #ifdef __horizon__
     {
@@ -1044,6 +1114,9 @@ static NTSTATUS oss_release_render_buffer(void *args)
         return oss_unlock_result(stream, &params->result, AUDCLNT_E_OUT_OF_ORDER);
 
 #ifdef __horizon__
+    horizon_audio_nota( "devolver %p: %u quadros flags %x, pedido %d", stream, written_frames, flags, (int)stream->getbuf_last );
+    hz_guard_check( "buffer", stream->hz_end, stream->hz_room );
+    hz_guard_check( "tmp", stream->hz_tmp_end, stream->hz_tmp_room );
     if(written_frames > stream->max_block){
         stream->max_block = written_frames;
         fprintf(stderr, "horizon audio: the game writes blocks of %u frames in a buffer of %u\n",
@@ -1218,6 +1291,15 @@ static NTSTATUS oss_get_mix_format(void *args)
         formats = ai.iformats;
 
     fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+#ifdef __horizon__
+    /* 0.0.63: float32 como no Windows; ha jogos que escrevem float sem olhar o formato */
+    if((formats & AFMT_FLOAT) && !(getenv("SG_AUDIO_S16") && getenv("SG_AUDIO_S16")[0] == '1'))
+    {
+        fmt->Format.wBitsPerSample = 32;
+        fmt->SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+    }
+    else
+#endif
     if(formats & AFMT_S16_LE){
         fmt->Format.wBitsPerSample = 16;
         fmt->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;

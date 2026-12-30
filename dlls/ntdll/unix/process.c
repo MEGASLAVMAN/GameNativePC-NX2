@@ -968,6 +968,13 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
 #ifdef __horizon__
     {
         extern NTSTATUS horizon_child_spawn( int sock, void *child_peb, DWORD pid, DWORD tid );
+        extern int horizon_menu_closing(void);
+        if (horizon_menu_closing() && strstr( debugstr_us( &path ), "winedbg" ))
+        {
+            ERR( "horizon: menu: o jogo quebrou ao fechar; sem winedbg, voltando ao menu\n" );
+            NtTerminateProcess( 0, 0 );
+            NtTerminateProcess( NtCurrentProcess(), 0 );
+        }
         ERR( "[E1] segundo programa %s pid %04x (ainda nao roda codigo)\n", debugstr_us( &path ),
              (unsigned int)HandleToULong( id.UniqueProcess ));
         {

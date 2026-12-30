@@ -636,10 +636,11 @@ static void release_process_memory(void)
     __malloc_lock( _REENT );  /* kept: a paused thread may have been inside malloc (recursive for us) */
     hz_set_log( exit_log );
     paused = hz_thread_pause_others();
+    /* end them: one left paused makes hbloader end the whole process, one resumed runs into freed images.
+     * Before the memory goes: Wine's threads wait on stacks that live in it. */
+    ended = hz_thread_end_others();
     jits = FEXUnixLib_HorizonJitReleaseAll();
     mem = hz_mmap_shutdown();
-    /* end them: one left paused makes hbloader end the whole process, one resumed runs into freed images */
-    ended = hz_thread_end_others();
     snprintf( line, sizeof(line), "nro: exit: paused %d threads (%d ended), closed %d JIT regions, mappings %s",
               paused, ended, jits, mem ? "NOT all released" : "released" );
     exit_log( line );
@@ -2383,7 +2384,7 @@ static void med_thread( void *arg )
         u64 agora, ns;
 
         svcSleepThread( 100000000ULL );
-        if (!(++voltas % 5))
+        if (!(++voltas % 5) && horizon_presents)  /* 0.0.62: antes disso o nv nao abre */
         {
             int g = horizon_gpu_load();
             if (g >= 0) { gpu_soma += g; gpu_n++; if ((unsigned int)g > gpu_max) gpu_max = g; }
@@ -2415,6 +2416,66 @@ static void med_thread( void *arg )
             ultimo = agora;
         }
     }
+}
+
+/* 0.0.62: anel do diagnostico de som (SG_AUDIODIAG=1) */
+#define AUDIO_LINHA 128
+#define AUDIO_TOTAL 8192
+int horizon_audiodiag;
+static FsFile audio_file;
+static Mutex audio_lock;
+static unsigned int audio_seq;
+static u64 audio_flush;
+
+void horizon_audio_nota( const char *fmt, ... )
+{
+    char texto[AUDIO_LINHA], linha[AUDIO_LINHA];
+    va_list ap;
+    size_t n;
+    u64 agora;
+
+    if (!horizon_audiodiag) return;
+    va_start( ap, fmt );
+    vsnprintf( texto, sizeof(texto), fmt, ap );
+    va_end( ap );
+    mutexLock( &audio_lock );
+    agora = armGetSystemTick();
+    memset( linha, ' ', sizeof(linha) );
+    n = snprintf( linha, sizeof(linha) - 1, "%08u %llu %x %s", audio_seq,
+                  (unsigned long long)(armTicksToNs( agora ) / 1000000), threadGetCurHandle(), texto );
+    if (n > AUDIO_LINHA - 2) n = AUDIO_LINHA - 2;
+    linha[n] = ' ';
+    linha[AUDIO_LINHA - 1] = '\n';
+    fsFileWrite( &audio_file, (s64)(audio_seq % AUDIO_TOTAL) * AUDIO_LINHA, linha, sizeof(linha), FsWriteOption_None );
+    audio_seq++;
+    if (armTicksToNs( agora - audio_flush ) > 100000000ULL) { fsFileFlush( &audio_file ); audio_flush = agora; }
+    mutexUnlock( &audio_lock );
+}
+
+static void horizon_audiodiag_inicio(void)
+{
+    const char *e = getenv( "SG_AUDIODIAG" );
+    FsFileSystem *fs = fsdevGetDeviceFileSystem( "sdmc" );
+    static const char nome[] = "/GameNativePC-NX2/audio.txt";
+    static char vazio[AUDIO_LINHA * 64];
+    unsigned int i;
+
+    if (!e || e[0] != '1' || !fs) return;
+    remove( "sdmc:/GameNativePC-NX2/audio.prev.txt" );
+    rename( "sdmc:/GameNativePC-NX2/audio.txt", "sdmc:/GameNativePC-NX2/audio.prev.txt" );
+    fsFsCreateFile( fs, nome, (s64)AUDIO_LINHA * AUDIO_TOTAL, 0 );
+    if (R_FAILED( fsFsOpenFile( fs, nome, FsOpenMode_Write, &audio_file ) ))
+    {
+        fprintf( stderr, "nro: audiodiag: nao abriu audio.txt\n" );
+        return;
+    }
+    memset( vazio, ' ', sizeof(vazio) );
+    for (i = AUDIO_LINHA - 1; i < sizeof(vazio); i += AUDIO_LINHA) vazio[i] = '\n';
+    for (i = 0; i < AUDIO_TOTAL / 64; i++)
+        fsFileWrite( &audio_file, (s64)i * sizeof(vazio), vazio, sizeof(vazio), FsWriteOption_None );
+    fsFileFlush( &audio_file );
+    horizon_audiodiag = 1;
+    fprintf( stderr, "nro: audiodiag: ligado, passos do som em audio.txt\n" );
 }
 
 static void horizon_medir_inicio(void)
@@ -2567,6 +2628,7 @@ int main( int argc, char *argv[] )
     program_started = 1;
     horizon_gravar_inicio();
     horizon_medir_inicio();
+    horizon_audiodiag_inicio();
     horizon_chain_init( argc > 0 ? argv[0] : NULL, program );
     remote = getenv( "SG_REMOTE" ) && getenv( "SG_REMOTE" )[0];
     if (remote)  /* game files are on the PC: before anything looks at them */
